@@ -150,7 +150,7 @@
 
 ## 下载与运行
 
-最新版：**[v2.0.6](https://github.com/Linmord/fanqie-desktop-enhanced/releases/tag/v2.0.6)** · [全部 Releases](https://github.com/Linmord/fanqie-desktop-enhanced/releases)
+最新版：**[v2.0.7](https://github.com/Linmord/fanqie-desktop-enhanced/releases/tag/v2.0.7)** · [全部 Releases](https://github.com/Linmord/fanqie-desktop-enhanced/releases)
 
 v2.0.1 提供以下单文件产物：
 
