@@ -77,6 +77,11 @@
 <p align="center"><sub><strong>真人主播</strong> · 分集、口播稿与字幕同步</sub></p>
 
 <p align="center">
+  <img src="./docs/screenshots/reader-comments.jpg" alt="小说阅读器正文与段评区" width="100%" />
+</p>
+<p align="center"><sub><strong>小说阅读</strong> · 正文段评（段落旁数量入口）、评论区与跟图</sub></p>
+
+<p align="center">
   <img src="./docs/screenshots/comic.jpg" alt="漫画阅读：双页视野与自动阅读" width="100%" />
 </p>
 <p align="center"><sub><strong>漫画</strong> · 滚读/翻页、双页视野与自动阅读</sub></p>
