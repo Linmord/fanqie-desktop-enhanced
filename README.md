@@ -13,8 +13,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Linmord/fanqie-desktop/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Linmord/fanqie-desktop?style=flat-square&amp;label=release&amp;color=C96442" alt="最新版本" />
+  <a href="https://github.com/Linmord/fanqie-desktop-enhanced/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Linmord/fanqie-desktop-enhanced?style=flat-square&amp;label=release&amp;color=C96442" alt="最新版本" />
   </a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-555555?style=flat-square" alt="支持平台" />
   <img src="https://img.shields.io/badge/stack-Go%20%2B%20React%20%2B%20TypeScript-1F6F8B?style=flat-square" alt="技术栈" />
@@ -145,7 +145,7 @@
 
 ## 下载与运行
 
-最新版：**[v2.0.1](https://github.com/Linmord/fanqie-desktop/releases/tag/v2.0.1)** · [全部 Releases](https://github.com/Linmord/fanqie-desktop/releases)
+最新版：**[v2.0.6](https://github.com/Linmord/fanqie-desktop-enhanced/releases/tag/v2.0.6)** · [全部 Releases](https://github.com/Linmord/fanqie-desktop-enhanced/releases)
 
 v2.0.1 提供以下单文件产物：
 
@@ -211,7 +211,7 @@ flowchart LR
 ### 前端
 
 ```bash
-git clone https://github.com/Linmord/fanqie-desktop.git
+git clone https://github.com/Linmord/fanqie-desktop-enhanced.git
 cd fanqie-desktop
 npm install
 npm run dev
@@ -255,7 +255,7 @@ pwsh -File scripts\build-app.ps1 -Version dev
 
 ## 参与贡献
 
-欢迎提交 [Issue](https://github.com/Linmord/fanqie-desktop/issues) 反馈问题或建议。提交 Issue 时请尽量附上平台、版本号、复现步骤与相关日志（请先移除 Cookie、设备 ID 等隐私信息）。
+欢迎提交 [Issue](https://github.com/Linmord/fanqie-desktop-enhanced/issues) 反馈问题或建议。提交 Issue 时请尽量附上平台、版本号、复现步骤与相关日志（请先移除 Cookie、设备 ID 等隐私信息）。
 
 发布流程：前端版本 PR 合并到 `main` 后，在网关仓库打 `v*` tag，CI 会构建六平台产物并同步 Release 与 `version.json` 到本仓库。
 

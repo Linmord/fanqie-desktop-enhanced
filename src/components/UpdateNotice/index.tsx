@@ -3,7 +3,7 @@ import { CloudDownloadOutlined } from '@ant-design/icons';
 import { checkUpdateShared } from '@/services/updateCheck';
 import { showMessageToast } from '@/stores/messageToast';
 
-const RELEASES_URL = 'https://github.com/Linmord/fanqie-desktop/releases/latest';
+const RELEASES_URL = 'https://github.com/Linmord/fanqie-desktop-enhanced/releases/latest';
 
 export default function UpdateNotice() {
   useEffect(() => {

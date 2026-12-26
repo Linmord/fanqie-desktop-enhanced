@@ -252,7 +252,7 @@ export const checkUpdate = (): Promise<import('@/types').UpdateInfo> =>
     current: __APP_VERSION__,
     latest: __APP_VERSION__,
     hasUpdate: false,
-    url: 'https://github.com/Linmord/fanqie-desktop/releases/latest',
+    url: 'https://github.com/Linmord/fanqie-desktop-enhanced/releases/latest',
     source: 'local' as const,
   });
 export const serverVersion = () => api.appVersion?.() ?? Promise.resolve({ version: '' });

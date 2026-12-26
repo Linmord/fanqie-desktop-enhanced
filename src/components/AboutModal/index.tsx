@@ -21,7 +21,7 @@ import { checkUpdateShared, peekUpdateCache } from '@/services/updateCheck';
 import { humanizeError } from '@/utils/toast';
 import type { UpdateInfo } from '@/types';
 
-const REPO = 'https://github.com/Linmord/fanqie-desktop';
+const REPO = 'https://github.com/Linmord/fanqie-desktop-enhanced';
 const GATEWAY_REPO = 'https://github.com/Linmord/fanqie-go';
 const ISSUES_URL = `${REPO}/issues`;
 const RELEASES_URL = `${REPO}/releases`;
