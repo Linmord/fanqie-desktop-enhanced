@@ -46,6 +46,8 @@ export interface DramaMediaHandlers {
   onTimeUpdate?: () => void;
   onError?: () => void;
   onTranscodeProgress?: (percent: number | null) => void;
+  /** 流式播放拖动到未缓冲位置需要重建 MSE 会话时通知，应立即展示加载指示。 */
+  onSeekBuffering?: (buffering: boolean) => void;
   /** 浏览器侧下一集预热真正就绪（首帧数据已可播）时通知。 */
   onPrewarmReady?: (source: string) => void;
   /** 浏览器侧下一集预热重试耗尽后通知。 */
@@ -422,6 +424,8 @@ class MseStreamSession {
     if (this.disposed) return;
     this.disposed = true;
     this.abort.abort();
+    // 被新的 seek/load 顶掉的会话必须结束挂起的 start()，否则调用方 promise 永远悬空。
+    this.settleReady(false);
     if (this.timeoutTimer != null) {
       window.clearTimeout(this.timeoutTimer);
       this.timeoutTimer = undefined;
@@ -739,6 +743,9 @@ class NativeVideoPlayer {
   private pendingFrame = false;
   private loadCancel: (() => void) | null = null;
   private transcodeAttempted = false;
+  private seekRestartId = 0;
+  private seekBufferingActive = false;
+  private seekRestartInFlight = false;
   private prewarmMode: boolean;
 
   constructor(onProgress: (percent: number | null) => void, options: { prewarm?: boolean } = {}) {
@@ -758,12 +765,20 @@ class NativeVideoPlayer {
     this.video = video;
 
     const signal = this.abort.signal;
-    video.addEventListener('playing', () => this.emit('playing'), { signal });
+    video.addEventListener('playing', () => {
+      // 真实画面开始播放即撤销拖动缓冲提示（含原生 seek 400ms 超时后才真正出画面的情况）。
+      this.setSeekBuffering(false);
+      this.emit('playing');
+    }, { signal });
     video.addEventListener('play', () => this.emit('played'), { signal });
     video.addEventListener('pause', () => this.emit('paused'), { signal });
     video.addEventListener('ended', () => this.emit('ended'), { signal });
     video.addEventListener('seeking', () => this.emit('seeking'), { signal });
-    video.addEventListener('seeked', () => this.emit('seeked'), { signal });
+    video.addEventListener('seeked', () => {
+      // 重启会话期间由 restartStreamingAt 收尾决定；原生 seek 等真实 seeked 后再撤掉加载指示。
+      if (!this.seekRestartInFlight) this.setSeekBuffering(false);
+      this.emit('seeked');
+    }, { signal });
     video.addEventListener('volumechange', () => this.emit('volumeChange'), { signal });
     video.addEventListener('canplay', () => {
       this.pendingFrame = true;
@@ -774,6 +789,7 @@ class NativeVideoPlayer {
       this.flushFirstFrame();
     }, { signal });
     video.addEventListener('error', () => {
+      this.clearSeekBuffering();
       void this.handleVideoError();
     }, { signal });
   }
@@ -866,6 +882,7 @@ class NativeVideoPlayer {
     }
     this.worker = null;
     this.disposeStreaming();
+    this.clearSeekBuffering();
     this.source = source;
     this.loaded = false;
     this.firstFrameEmitted = false;
@@ -941,10 +958,30 @@ class NativeVideoPlayer {
     const seconds = Math.max(0, ms / 1000);
     const session = this.streamSession;
     if (session) {
-      if (session.isTimeBuffered(seconds)) return this.seekVideoTo(seconds);
+      if (session.isTimeBuffered(seconds)) {
+        this.clearSeekBuffering();
+        return this.seekVideoTo(seconds);
+      }
       return this.restartStreamingAt(seconds);
     }
+    // 原生 <video> 拖动到未缓冲区间（远端 CENC Range 读取可能阻塞数秒）同样立即提示加载；
+    // 已缓冲位置直接 seek，不闪加载遮罩。
+    this.seekRestartId += 1;
+    this.setSeekBuffering(!isTimeBuffered(this.video.buffered, seconds));
     return this.seekVideoTo(seconds);
+  }
+
+  private setSeekBuffering(active: boolean): void {
+    if (this.seekBufferingActive === active) return;
+    this.seekBufferingActive = active;
+    this.emit(active ? 'seekBuffering' : 'seekBuffered');
+  }
+
+  /** 取消进行中的 seek 缓冲标记（换源/销毁/命中已缓冲位置时调用），旧 restart 的收尾不得再改状态。 */
+  private clearSeekBuffering(): void {
+    this.seekRestartId += 1;
+    this.seekRestartInFlight = false;
+    this.setSeekBuffering(false);
   }
 
   private seekVideoTo(seconds: number): Promise<void> {
@@ -971,6 +1008,7 @@ class NativeVideoPlayer {
 
   async destroy(): Promise<void> {
     if (this.destroyed) return;
+    this.clearSeekBuffering();
     this.destroyed = true;
     this.abort.abort();
     this.loadCancel?.();
@@ -1072,31 +1110,61 @@ class NativeVideoPlayer {
 
   private async restartStreamingAt(seconds: number): Promise<void> {
     const seq = this.loadSeq;
+    const restartId = ++this.seekRestartId;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      this.seekRestartInFlight = false;
+      if (this.destroyed || seq !== this.loadSeq || this.seekRestartId !== restartId) return;
+      // seekVideoTo 的 400ms 超时只表示不阻塞 controller；若画面仍在 seeking，保持加载指示直到 seeked/playing。
+      if (this.video.seeking) return;
+      this.setSeekBuffering(false);
+    };
     let url: URL;
     try {
       url = new URL(this.source, window.location.href);
     } catch {
       return this.seekVideoTo(seconds);
     }
+    // 未缓冲位置要重建 MediaSource，旧画面立刻被清空；在拆会话前就通知上层显示加载指示。
+    this.seekRestartInFlight = true;
+    this.setSeekBuffering(true);
     const wasPlaying = !this.video.paused;
     let ok = false;
     try {
       ok = await this.useStreamingTranscodedSource(url, seq, seconds);
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err)) {
+        finish();
+        return;
+      }
       ok = false;
     }
-    if (this.destroyed || seq !== this.loadSeq) return;
+    const stale = () => this.destroyed || seq !== this.loadSeq || this.seekRestartId !== restartId;
+    if (stale()) {
+      finish();
+      return;
+    }
     if (!ok) {
-      if (this.prewarmMode) return;
+      if (this.prewarmMode) {
+        finish();
+        return;
+      }
       try {
         await this.useTranscodedSource(url, seq);
-        if (this.destroyed || seq !== this.loadSeq) return;
+        if (stale()) {
+          finish();
+          return;
+        }
         this.markLoaded();
         await this.seekVideoTo(seconds);
+        finish();
+        if (stale()) return;
         if (wasPlaying) void this.video.play().catch(() => undefined);
       } catch {
         /* keep old position */
+        finish();
       }
       return;
     }
@@ -1104,7 +1172,8 @@ class NativeVideoPlayer {
     const start = active?.bufferedStart() ?? seconds;
     const target = Math.max(seconds, start);
     await this.seekVideoTo(target);
-    if (this.destroyed || seq !== this.loadSeq) return;
+    finish();
+    if (stale()) return;
     if (wasPlaying) void this.video.play().catch(() => undefined);
   }
 
@@ -1319,6 +1388,8 @@ export class DramaMediaController implements DramaMediaElement {
   private currentValue = 0;
   private pendingSeekMs: number | null = null;
   private seekPromise: Promise<void> | null = null;
+  private seekBuffering = false;
+  private seekRequestId = 0;
   private playPromise: Promise<void> | null = null;
   private rateValue = 1;
   private volumeValue = 1;
@@ -1488,6 +1559,8 @@ export class DramaMediaController implements DramaMediaElement {
     this.endedValue = false;
     this.pendingSeekMs = null;
     this.seekPromise = null;
+    this.seekRequestId += 1;
+    this.setSeekBuffering(false);
     this.playPromise = null;
     this.failed = false;
     this.canPlayFired = false;
@@ -1626,6 +1699,8 @@ export class DramaMediaController implements DramaMediaElement {
     this.endedValue = false;
     this.pendingSeekMs = null;
     this.seekPromise = null;
+    this.seekRequestId += 1;
+    this.setSeekBuffering(false);
     this.playPromise = null;
     this.failed = false;
     this.canPlayFired = false;
@@ -1661,6 +1736,8 @@ export class DramaMediaController implements DramaMediaElement {
 
   setHandlers(handlers: DramaMediaHandlers) {
     this.handlers = handlers;
+    // handlers 每次渲染都会替换：正在 seek 缓冲时把状态同步给新 handler，避免指示丢失。
+    if (this.seekBuffering) this.handlers.onSeekBuffering?.(true);
   }
 
   setSource(source: string) {
@@ -2017,6 +2094,7 @@ export class DramaMediaController implements DramaMediaElement {
         this.emit('durationchange');
         this.emit('loadedmetadata');
         this.handlers.onLoadedMetadata?.();
+        this.applyPendingSeekAfterLoad();
         if (this.seekPromise) {
           try {
             await this.seekPromise;
@@ -2090,6 +2168,8 @@ export class DramaMediaController implements DramaMediaElement {
     this.currentValue = 0;
     this.pendingSeekMs = null;
     this.seekPromise = null;
+    this.seekRequestId += 1;
+    this.setSeekBuffering(false);
     this.playPromise = null;
     this.handlers.onTranscodeProgress?.(null);
   }
@@ -2128,6 +2208,8 @@ export class DramaMediaController implements DramaMediaElement {
     this.currentValue = 0;
     this.pendingSeekMs = null;
     this.seekPromise = null;
+    this.seekRequestId += 1;
+    this.setSeekBuffering(false);
     this.playPromise = null;
     this.handlers.onTranscodeProgress?.(null);
     if (prewarm) {
@@ -2204,6 +2286,7 @@ export class DramaMediaController implements DramaMediaElement {
       this.emit('durationchange');
       this.emit('loadedmetadata');
       this.handlers.onLoadedMetadata?.();
+      this.applyPendingSeekAfterLoad();
       if (this.seekPromise) {
         try {
           await this.seekPromise;
@@ -2334,6 +2417,7 @@ export class DramaMediaController implements DramaMediaElement {
       this.emit('durationchange');
       this.emit('loadedmetadata');
       this.handlers.onLoadedMetadata?.();
+      this.applyPendingSeekAfterLoad();
       if (this.seekPromise) {
         try {
           await this.seekPromise;
@@ -2445,6 +2529,12 @@ export class DramaMediaController implements DramaMediaElement {
       if (this.pendingSeekMs == null) this.syncCurrentFromPlayer();
       this.emit('seeked');
       this.emitTimeUpdate();
+    });
+    player.on('seekBuffering', () => {
+      if (current()) this.setSeekBuffering(true);
+    });
+    player.on('seekBuffered', () => {
+      if (current()) this.setSeekBuffering(false);
     });
     player.on('firstVideoRendered', () => {
       if (!current()) return;
@@ -2564,19 +2654,48 @@ export class DramaMediaController implements DramaMediaElement {
     const targetMs = Math.max(0, Math.round(next * 1000));
     this.currentValue = next;
     this.pendingSeekMs = targetMs;
-    if (!this.player || !this.loaded) return;
+    // 正在切集加载（player 尚未 loaded）时先记住目标，等 metadata 就绪后在 applyPendingSeekAfterLoad 应用；
+    // 不能直接丢弃，否则页面停在目标时间而实际从 0 播，且 pendingSeekMs 会永久阻塞进度同步。
+    this.applyPlayerSeek(targetMs);
+  }
+
+  /** 把 seek 请求交给当前播放器；仅最新一次请求可以清理 pendingSeekMs/缓冲标记。 */
+  private applyPlayerSeek(targetMs: number): Promise<void> | null {
     const player = this.player;
+    if (!player || !this.loaded || this.failed) return null;
+    const requestId = ++this.seekRequestId;
+    const isCurrent = () => this.seekRequestId === requestId && this.pendingSeekMs === targetMs;
     try {
       const request = player.seek(targetMs).then(() => {
-        if (this.pendingSeekMs === targetMs) this.pendingSeekMs = null;
+        if (!isCurrent()) return;
+        this.pendingSeekMs = null;
+        // 加载指示由播放器 seekBuffered 事件撤销，避免 400ms seekVideoTo 超时后画面还黑着提示先消失。
         this.syncCurrentFromPlayer();
       }).catch(() => {
-        if (this.pendingSeekMs === targetMs) this.pendingSeekMs = null;
+        if (!isCurrent()) return;
+        this.pendingSeekMs = null;
+        this.setSeekBuffering(false);
       });
       this.seekPromise = request;
+      return request;
     } catch {
-      this.pendingSeekMs = null;
+      if (isCurrent()) {
+        this.pendingSeekMs = null;
+        this.setSeekBuffering(false);
+      }
+      return null;
     }
+  }
+
+  private applyPendingSeekAfterLoad(): void {
+    if (this.seekPromise || this.pendingSeekMs == null) return;
+    this.applyPlayerSeek(this.pendingSeekMs);
+  }
+
+  private setSeekBuffering(active: boolean): void {
+    if (this.seekBuffering === active) return;
+    this.seekBuffering = active;
+    this.handlers.onSeekBuffering?.(active);
   }
 
   private syncCurrentFromPlayer() {
@@ -2670,6 +2789,10 @@ export class DramaMediaController implements DramaMediaElement {
     this.loaded = false;
     this.playing = false;
     this.endedValue = false;
+    this.pendingSeekMs = null;
+    this.seekPromise = null;
+    this.seekRequestId += 1;
+    this.setSeekBuffering(false);
     this.pendingPlay = false;
     this.wantPlaying = false;
     this.stopTick();

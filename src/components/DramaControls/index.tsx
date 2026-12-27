@@ -807,7 +807,10 @@ export default function DramaControls({
       onSeriesSeek(Math.min(displayTotal || Number.MAX_SAFE_INTEGER, Math.max(0, sec)));
       return;
     }
-    el.currentTime = Math.min(el.duration || 0, Math.max(0, sec));
+    const duration = el.duration;
+    // 切集加载中 duration 还是 0：不能把用户点的进度位置夹成 0，否则会丢掉这次 seek/从 0 重播。
+    const max = Number.isFinite(duration) && duration > 0 ? duration : Number.MAX_SAFE_INTEGER;
+    el.currentTime = Math.min(max, Math.max(0, sec));
   }, [displayTotal, onSeriesSeek, seriesMode, videoRef]);
 
   const applyRatio = (next: (typeof RATIOS)[number]) => {
@@ -1058,8 +1061,9 @@ export default function DramaControls({
         <div
           className="drama-controls-progress"
           onClick={(event) => {
+            if (!(displayTotal > 0)) return;
             const rect = event.currentTarget.getBoundingClientRect();
-            seek(((event.clientX - rect.left) / rect.width) * (displayTotal || 0));
+            seek(((event.clientX - rect.left) / rect.width) * displayTotal);
           }}
         >
           <i style={{ width: displayTotal ? `${Math.min(100, Math.max(0, (cur / displayTotal) * 100))}%` : '0%' }} />

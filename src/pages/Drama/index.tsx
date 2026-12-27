@@ -540,6 +540,7 @@ export default function Drama() {
   const [switching, setSwitching] = useState(false);
   // 首次点开或换源要先下载密文并解密，这期间给个明确提示
   const [preparing, setPreparing] = useState(false);
+  const [seekBuffering, setSeekBuffering] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
   const [episodeIntro, setEpisodeIntro] = useState<{ key: number; index: number; durationMs: number } | null>(null);
   const episodeIntroTimerRef = useRef(0);
@@ -3251,6 +3252,7 @@ export default function Drama() {
     }
     loadedStreamRef.current = videoSrc;
     setPreparing(true);
+    setSeekBuffering(false);
     setVideoError('');
     mediaController.setSource(videoSrc);
     try {
@@ -3988,6 +3990,9 @@ export default function Drama() {
       onTranscodeProgress: (percent) => {
         setWasmProgress(percent != null ? Math.max(0, Math.min(100, Math.round(percent))) : null);
       },
+      onSeekBuffering: (buffering) => {
+        setSeekBuffering(buffering);
+      },
       onLoadedMetadata: () => {
         onLoadedMetadata();
       },
@@ -4433,6 +4438,11 @@ export default function Drama() {
     ? Math.round(wasmProgress)
     : prepProgress ? Math.round(prepProgress.percent) : null;
   const prepLabel = (() => {
+    if (seekBuffering) {
+      return prepPercent != null && prepPercent > 0
+        ? `正在加载目标位置 ${prepPercent}%`
+        : '正在加载目标位置…';
+    }
     if (switching) return '换集中…';
     if (wasmProgress != null) {
       return `正在优化这一集${prepPercent != null ? ` ${prepPercent}%` : ''}（仅首次）`;
@@ -4452,9 +4462,9 @@ export default function Drama() {
         return '正在准备这一集…';
     }
   })();
-  const prepValue = !switching && wasmProgress != null
+  const prepValue = (!switching || seekBuffering) && wasmProgress != null
     ? wasmProgress / 100
-    : !switching
+    : (!switching || seekBuffering)
       && prepProgress
       && prepProgress.stage !== 'idle'
       && prepProgress.stage !== 'queued'
@@ -5296,12 +5306,12 @@ export default function Drama() {
                   );
                 } : undefined}
               />
-              {!playingNow && !switching && !preparing && (
+              {!playingNow && !switching && !preparing && !seekBuffering && (
                 <div className="drama-mobile-bigplay" aria-hidden="true">
                   <PlayTriangleIcon />
                 </div>
               )}
-              {(switching || preparing) && showLoading && (
+              {(seekBuffering || ((switching || preparing) && showLoading)) && (
                 <div className="drama-player-mask">
                   <div className="drama-prep" role="status" aria-live="polite">
                     <InlineLoading inline text={prepLabel} className="drama-prep-loading" />
