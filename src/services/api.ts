@@ -54,6 +54,7 @@ const fallback: NativeAPI = {
   narrationEpisodeLocation: () => Promise.resolve({ marks: [] }),
   cacheNarrationText: () => Promise.resolve({ abookId: '', itemId: '', script: false, cues: false }),
   preheatNarrationNext: () => Promise.resolve({ queued: 0, itemIds: [] }),
+  preheatAudio: () => Promise.resolve({ queued: 0, itemIds: [] }),
   categories: () => Promise.resolve([]),
   ranking: noop,
   recommend: noopArr,
@@ -168,6 +169,10 @@ export const cacheNarrationText = (abookId: string, itemId: string): Promise<Nar
 export const preheatNarrationNext = (abookId: string, itemId: string) =>
   api.preheatNarrationNext
     ? api.preheatNarrationNext(abookId, itemId)
+    : Promise.resolve({ queued: 0, itemIds: [] });
+export const preheatAudio = (itemId: string, toneId: number): Promise<{ queued: number; itemIds: string[] }> =>
+  api.preheatAudio
+    ? api.preheatAudio(itemId, toneId)
     : Promise.resolve({ queued: 0, itemIds: [] });
 export const canAudioCache = typeof api.audioCacheStats === 'function' && typeof api.audioCacheClear === 'function';
 export const audioCacheStats = (bookId: string, chapterIds: string[], toneId: string, scope: 'chapters' | 'episodes' = 'chapters'): Promise<AudioCacheStats> =>

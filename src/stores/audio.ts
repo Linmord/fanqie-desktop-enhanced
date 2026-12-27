@@ -11,6 +11,7 @@ import { useReader } from '@/stores/reader';
 import { usePlayerVolume } from '@/stores/playerVolume';
 import { useSidebarTabs } from '@/stores/tabs';
 import { activeNarrationCue, cueParagraph } from '@/stores/narrationCueSync';
+import { nextPreheatTarget } from '@/stores/audioPreload';
 import { splitParagraphs } from '@/components/Reader/text';
 import { humanizeError, toastInfo, toastOk } from '@/utils/toast';
 
@@ -869,7 +870,15 @@ export const useAudio = create<AudioState>((set, get) => {
         el.src = url;
         el.playbackRate = get().rate;
         await el.play();
-        if (tk === token) void syncProgress(tk, chId).catch(() => undefined);
+        if (tk === token) {
+          void syncProgress(tk, chId).catch(() => undefined);
+          // 当前章起播后立刻让后端预热下一章（同音色同缓存），切章时 /audio/ 直接命中，
+          // 无需再等上游 playinfo + 下载解密；真人主播分集走 preheatNarrationNext。
+          const nextPreheat = nextPreheatTarget(get().chapters, chId, tone);
+          if (nextPreheat) {
+            void api.preheatAudio(nextPreheat.itemId, nextPreheat.toneId).catch(() => undefined);
+          }
+        }
       }
     } catch (e) {
       if (tk !== token) return;

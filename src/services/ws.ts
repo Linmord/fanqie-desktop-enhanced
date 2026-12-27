@@ -319,6 +319,8 @@ export const ws: NativeAPI = {
     call<NarrationTextCacheState>('cacheNarrationText', { abookId, itemId }),
   preheatNarrationNext: (abookId, itemId) =>
     call<{ queued: number; itemIds: string[] }>('preheatNarrationNext', { abookId, itemId }),
+  preheatAudio: (itemId, toneId) =>
+    call<{ queued: number; itemIds: string[] }>('preheatAudio', { itemId, toneId }),
   audioCacheStats: (bookId, chapterIds, toneId, scope = 'chapters') =>
     call<AudioCacheStats>('audioCacheStats', { bookId, chapterIds, toneId, scope }),
   audioCacheClear: (bookId, chapterIds, toneId, keepItemId = '', scope = 'chapters') =>
