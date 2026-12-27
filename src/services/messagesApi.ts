@@ -158,6 +158,20 @@ export interface ImShare {
   bookId: string;
   coverUrl: string;
   url: string;
+  /** 章节/条目 id（item_info.item_id）；存在时优先直达对应章节 */
+  itemId?: string;
+  /** 可选章节名 */
+  chapterTitle?: string;
+}
+
+export type ShareTargetKind = 'reader' | 'book' | 'external';
+
+export interface ShareTarget {
+  kind: ShareTargetKind;
+  /** 站内跳转路径（reader/book） */
+  path?: string;
+  /** 外部链接（仅 http/https） */
+  url?: string;
 }
 
 export interface ImMessage {
@@ -582,9 +596,11 @@ function shareFromInfo(raw: unknown): ImShare | null {
   const abstract = pickText(info, ['abstract', 'description', 'desc', 'summary', 'intro']);
   const author = pickText(info, ['author', 'authorName', 'author_name']);
   const bookId = pickText(info, ['bookId', 'book_id', 'id']);
+  const itemId = pickText(info, ['itemId', 'item_id', 'chapterId', 'chapter_id']);
+  const chapterTitle = pickText(info, ['chapterTitle', 'chapter_title']);
   const coverUrl = cleanMediaUrl(pickText(info, ['coverUrl', 'cover_url', 'thumb_url', 'thumbUrl', 'cover', 'thumb', 'imageUrl', 'image_url']));
   const url = pickText(info, ['url', 'link', 'jump_url', 'jumpUrl', 'schema']);
-  if (!bookName && !title && !abstract && !author && !bookId && !coverUrl && !url) return null;
+  if (!bookName && !title && !abstract && !author && !bookId && !itemId && !chapterTitle && !coverUrl && !url) return null;
   return {
     title: title || bookName || '[分享消息]',
     abstract,
@@ -593,7 +609,40 @@ function shareFromInfo(raw: unknown): ImShare | null {
     bookId,
     coverUrl,
     url,
+    itemId,
+    chapterTitle,
   };
+}
+
+/**
+ * 计算书卡/分享卡片的跳转目标：
+ * - bookId + itemId → 阅读器对应章节
+ * - 只有 bookId → 书籍详情
+ * - 只有合法 http/https url → 外部链接（拒绝 javascript: 等危险协议）
+ * - 都没有 → null（不可点击）
+ */
+export function shareTarget(share: Partial<ImShare> | null | undefined): ShareTarget | null {
+  if (!share) return null;
+  const bookId = toText(share.bookId).trim();
+  const itemId = toText(share.itemId).trim();
+  if (bookId && itemId) {
+    return {
+      kind: 'reader',
+      path: `/reader/${encodeURIComponent(bookId)}/${encodeURIComponent(itemId)}`,
+    };
+  }
+  if (bookId) {
+    return { kind: 'book', path: `/book/${encodeURIComponent(bookId)}` };
+  }
+  const rawUrl = toText(share.url).trim();
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return { kind: 'external', url: parsed.toString() };
+  } catch {
+    return null;
+  }
 }
 
 /** 容错解析 share 字段：支持对象、JSON 字符串、空值；字段缺失给空串 */
@@ -684,6 +733,43 @@ function findMediaInJson(value: unknown, depth = 0): string {
 function shareSummary(share: ImShare): string {
   const head = share.bookName || share.title || '分享内容';
   return share.author ? `[分享] ${head} · ${share.author}` : `[分享] ${head}`;
+}
+
+/**
+ * 广场卡片无图时的文字封面：优先标题，其次正文，压缩空白并截断到 2–4 行可读长度。
+ */
+export function textCover(title: string, text = '', maxLines = 4, lineChars = 13): string {
+  const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
+  const source = normalize(title) || normalize(text);
+  if (!source) return '';
+  const limit = Math.max(1, maxLines) * Math.max(1, lineChars);
+  return source.length > limit ? `${source.slice(0, limit - 1)}…` : source;
+}
+
+export interface PostStats {
+  diggCount: number;
+  replyCount: number;
+  collectCount: number;
+  hasEngagement: boolean;
+}
+
+/** 帖子互动统计归一化（非负整数），用于广场卡片与详情只读展示 */
+export function postStats(
+  item: Pick<FeedItem, 'diggCount' | 'replyCount'> & { collectCount?: number },
+): PostStats {
+  const normalize = (value: unknown) => {
+    const num = toCount(value);
+    return num > 0 ? num : 0;
+  };
+  const diggCount = normalize(item.diggCount);
+  const replyCount = normalize(item.replyCount);
+  const collectCount = normalize(item.collectCount);
+  return {
+    diggCount,
+    replyCount,
+    collectCount,
+    hasEngagement: diggCount > 0 || replyCount > 0 || collectCount > 0,
+  };
 }
 
 function rawJsonFallbackText(raw: string): string {

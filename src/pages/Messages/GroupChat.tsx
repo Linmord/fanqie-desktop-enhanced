@@ -14,6 +14,7 @@ import {
   imMediaView,
   imMessages,
   mergeOlderData,
+  shareTarget,
   type ImGroup,
   type ImMessage,
   type PagedData,
@@ -28,17 +29,28 @@ function safeDecode(value: string): string {
 }
 
 function ChatMessageRow({ message }: { message: ImMessage }) {
+  const navigate = useNavigate();
   const [imageFailed, setImageFailed] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
   const view = imMediaView(message);
   const share = message.share;
   const isShare = message.type === 'share' || !!share;
+  const target = share ? shareTarget(share) : null;
   const senderName = message.senderName || '群成员';
   const senderAvatar = cleanMediaUrl(message.senderAvatar);
   const imageUrl = view.imageSrc || cleanMediaUrl(message.imageUrl);
   const shouldRenderImage = !isShare && (view.isMedia || !!imageUrl);
   const shareCover = share ? cleanMediaUrl(share.coverUrl) : '';
   const shareTitle = share ? (share.bookName || share.title || '分享内容') : '分享内容';
+
+  const openShare = () => {
+    if (!target) return;
+    if (target.kind === 'external') {
+      if (target.url) window.open(target.url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (target.path) navigate(target.path);
+  };
 
   useEffect(() => {
     setImageFailed(false);
@@ -68,7 +80,13 @@ function ChatMessageRow({ message }: { message: ImMessage }) {
         <div className={`mp-chat-bubble${isShare ? ' mp-chat-bubble-share' : ''}`}>
           {isShare ? (
             share ? (
-              <div className="mp-chat-share-card">
+              <button
+                type="button"
+                className={`mp-chat-share-card${target ? ' clickable' : ''}`}
+                onClick={target ? openShare : undefined}
+                disabled={!target}
+                title={target ? `打开${shareTitle}` : undefined}
+              >
                 {shareCover && !coverFailed ? (
                   <img
                     className="mp-chat-share-cover"
@@ -88,7 +106,7 @@ function ChatMessageRow({ message }: { message: ImMessage }) {
                   {share.author && <span className="mp-chat-share-author">{share.author}</span>}
                   {share.abstract && <span className="mp-chat-share-abstract">{share.abstract}</span>}
                 </div>
-              </div>
+              </button>
             ) : (
               <span className="mp-chat-text">{view.fallbackText || '[分享消息]'}</span>
             )
@@ -155,7 +173,7 @@ export default function MessageGroupChat() {
     }
     let alive = true;
     setGroup(null);
-    imGroups({ limit: 100 })
+    imGroups({ limit: 20 })
       .then((res) => {
         if (!alive) return;
         setGroup(res.groups.find((item) => item.id === conversationId) || null);

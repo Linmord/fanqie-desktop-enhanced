@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   CommentOutlined,
+  InfoCircleOutlined,
   LikeOutlined,
   MessageOutlined,
   PictureOutlined,
@@ -18,10 +19,13 @@ import {
   mergePagedData,
   postComments,
   postDetail,
+  postStats,
+  textCover,
   type CommentListResult,
   type PagedData,
   type PostComment,
   type PostDetailData,
+  type PostItem,
 } from '@/services/messagesApi';
 
 function safeDecode(value: string): string {
@@ -30,6 +34,52 @@ function safeDecode(value: string): string {
   } catch {
     return value;
   }
+}
+
+function DetailTextCover({ post }: { post: PostItem }) {
+  return (
+    <span className="pl-text-cover pl-detail-text-cover pl-tone-1">
+      <span className="pl-text-cover-inner">
+        {textCover(post.title, post.text, 5, 18) || '广场动态'}
+      </span>
+    </span>
+  );
+}
+
+function DetailMedia({ post }: { post: PostItem }) {
+  if (post.images.length > 0) {
+    const shown = post.images.slice(0, 4);
+    return (
+      <div className={`pl-image-grid detail-images count-${Math.min(shown.length, 4)}`}>
+        {shown.map((url, index) => (
+          <span className="pl-image-cell" key={`${url}-${index}`}>
+            <SafeImage
+              src={url}
+              alt=""
+              fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
+            />
+          </span>
+        ))}
+      </div>
+    );
+  }
+  if (post.cover) {
+    return (
+      <div className="pl-post-cover pl-detail-cover">
+        <SafeImage
+          src={post.cover}
+          alt=""
+          className="pl-post-cover-img"
+          fallback={<DetailTextCover post={post} />}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="pl-detail-cover pl-detail-cover-text">
+      <DetailTextCover post={post} />
+    </div>
+  );
 }
 
 function CommentImages({ images }: { images: string[] }) {
@@ -130,9 +180,10 @@ export default function PlazaPostDetail() {
 
   const post = detail?.post || null;
   const commentCount = comments ? (comments.total || comments.items.length) : 0;
+  const stats = post ? postStats(post) : null;
 
   return (
-    <div className="mp-page pl-page">
+    <div className="mp-page pl-page pl-detail-page">
       <SubpageHeader
         title="帖子详情"
         subtitle="当前仅支持浏览，暂不支持点赞、收藏或评论"
@@ -151,65 +202,57 @@ export default function PlazaPostDetail() {
           <p>帖子不存在或已删除</p>
           <button type="button" className="mp-load-more" onClick={() => nav('/plaza')}>返回广场</button>
         </div>
-      ) : post ? (
+      ) : post && stats ? (
         <>
-          <article className="pl-card pl-post-detail">
+          <article className="pl-detail-card">
             <header className="pl-detail-head">
-              <NameAvatar name={post.authorName} src={post.authorAvatar} size={42} />
+              <NameAvatar name={post.authorName} src={post.authorAvatar} size={40} />
               <div className="pl-detail-author">
                 <strong>{post.authorName || '广场用户'}</strong>
-                <span>{formatRelativeTime(post.createTime)}</span>
+                <span className="pl-detail-author-tag">广场作者</span>
               </div>
-              {post.forumTitle && (
-                <div className="pl-forum-chip">
-                  {post.forumCover && (
-                    <span className="pl-forum-cover">
-                      <SafeImage src={post.forumCover} alt="" />
-                    </span>
-                  )}
-                  <span>{post.forumTitle}</span>
-                </div>
-              )}
             </header>
 
-            {post.title && <h1 className="pl-detail-title">{post.title}</h1>}
-            {post.text && <p className="pl-detail-text">{post.text}</p>}
+            <DetailMedia post={post} />
 
-            {post.images.length > 0 ? (
-              <div className={`pl-image-grid detail-images count-${Math.min(post.images.length, 4)}`}>
-                {post.images.map((url, index) => (
-                  <span className="pl-image-cell" key={`${url}-${index}`}>
+            <div className="pl-detail-body">
+              {post.title && <h1 className="pl-detail-title">{post.title}</h1>}
+              {post.text && <p className="pl-detail-text">{post.text}</p>}
+
+              {post.forumTitle && (
+                <div className="pl-forum-card">
+                  <span className="pl-forum-cover">
                     <SafeImage
-                      src={url}
+                      src={post.forumCover}
                       alt=""
-                      fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
+                      fallback={<CommentOutlined />}
                     />
                   </span>
-                ))}
-              </div>
-            ) : post.cover ? (
-              <div className="pl-post-cover">
-                <SafeImage
-                  src={post.cover}
-                  alt=""
-                  className="pl-post-cover-img"
-                  fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
-                />
-              </div>
-            ) : null}
+                  <span className="pl-forum-copy">
+                    <span className="pl-forum-kicker">话题 / 圈子</span>
+                    <strong>{post.forumTitle}</strong>
+                    <span className="pl-forum-stats">
+                      {stats.diggCount} 赞 · {stats.replyCount} 评论 · {stats.collectCount} 收藏
+                    </span>
+                  </span>
+                </div>
+              )}
 
-            <footer className="pl-detail-stats">
-              <span><MessageOutlined /> {post.replyCount} 回复</span>
-              <span><LikeOutlined /> {post.diggCount} 赞</span>
-              <span><StarOutlined /> {post.collectCount} 收藏</span>
-            </footer>
+              <div className="pl-detail-meta-row">
+                <time>{post.createTime > 0 ? formatRelativeTime(post.createTime) : '刚刚'}</time>
+                <span className="pl-detail-stats">
+                  <span><MessageOutlined /> {stats.replyCount} 回复</span>
+                  <span><LikeOutlined /> {stats.diggCount} 赞</span>
+                  <span><StarOutlined /> {stats.collectCount} 收藏</span>
+                </span>
+              </div>
+            </div>
           </article>
 
           <section className="pl-comments" aria-label="评论">
-            <h2 className="pl-comments-title">
-              评论
-              <span>{commentCount}</span>
-            </h2>
+            <div className="pl-comments-head">
+              <h2 className="pl-comments-title">全部评论 <span>{commentCount}</span></h2>
+            </div>
 
             {!comments || comments.items.length === 0 ? (
               <p className="pl-comments-empty">暂无评论</p>
@@ -248,6 +291,11 @@ export default function PlazaPostDetail() {
               )}
             </div>
           </section>
+
+          <div className="pl-readonly-note" role="note">
+            <InfoCircleOutlined />
+            <span>当前仅支持浏览，暂不支持评论或点赞</span>
+          </div>
         </>
       ) : null}
     </div>

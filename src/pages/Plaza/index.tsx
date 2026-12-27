@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  BookOutlined,
   CompassOutlined,
   LikeOutlined,
   MessageOutlined,
-  PictureOutlined,
   ReloadOutlined,
+  RightOutlined,
 } from '@ant-design/icons';
 import ErrorRetry from '@/components/ErrorRetry';
 import InlineLoading from '@/components/InlineLoading';
@@ -17,44 +16,41 @@ import {
   canLoadMorePlaza,
   errorText,
   feedItemKey,
-  formatRelativeTime,
   plazaFeed,
   plazaMore,
   plazaStateFromFeed,
+  postStats,
+  textCover,
   type FeedItem,
   type PlazaFeedState,
 } from '@/services/messagesApi';
 
-function PostMedia({ item }: { item: FeedItem }) {
-  if (item.images.length > 0) {
-    const shown = item.images.slice(0, 4);
-    return (
-      <div className={`pl-image-grid count-${shown.length}`}>
-        {shown.map((url, index) => (
-          <span className="pl-image-cell" key={`${url}-${index}`}>
-            <SafeImage
-              src={url}
-              alt=""
-              fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
-            />
-          </span>
-        ))}
-      </div>
-    );
-  }
-  if (item.cover) {
-    return (
-      <div className="pl-post-cover">
+/** 无图帖子/话题的文字封面：大号粗体显示标题或正文前几行，像 APP 自动生成的大字封面 */
+function TextCover({ item, tone = 0 }: { item: FeedItem; tone?: number }) {
+  const text = textCover(item.title, item.text) || '广场动态';
+  return (
+    <span className={`pl-text-cover pl-tone-${(tone % 4) + 1}`}>
+      <span className="pl-text-cover-inner">{text}</span>
+    </span>
+  );
+}
+
+function PostMedia({ item, tone = 0 }: { item: FeedItem; tone?: number }) {
+  const image = item.images[0] || item.cover;
+  return (
+    <div className={`pl-post-media${image ? '' : ' text-only'}`}>
+      {image ? (
         <SafeImage
-          src={item.cover}
+          src={image}
           alt=""
-          className="pl-post-cover-img"
-          fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
+          className="pl-post-media-img"
+          fallback={<TextCover item={item} tone={tone} />}
         />
-      </div>
-    );
-  }
-  return null;
+      ) : (
+        <TextCover item={item} tone={tone} />
+      )}
+    </div>
+  );
 }
 
 export default function Plaza() {
@@ -136,22 +132,10 @@ export default function Plaza() {
     const baseKey = feedItemKey(item);
     const reactKey = `${baseKey}:${index}`;
 
-    if (item.type === 'banner') {
-      if (!item.cover) return null;
-      return (
-        <div className="pl-banner" key={reactKey}>
-          <SafeImage
-            src={item.cover}
-            alt={item.title || '广场活动'}
-            className="pl-banner-img"
-            fallback={<span className="pl-banner-fallback">{item.title || '广场活动'}</span>}
-          />
-        </div>
-      );
-    }
-
     if (item.type === 'post') {
       const clickable = !!item.id;
+      const stats = postStats(item);
+      const displayTitle = item.title.trim() || item.text.trim() || '广场动态';
       return (
         <article
           className={`pl-card pl-post-card${clickable ? ' clickable' : ''}`}
@@ -167,31 +151,32 @@ export default function Plaza() {
             }
           }}
         >
-          <header className="pl-post-head">
-            <NameAvatar name={item.authorName} src={item.authorAvatar} size={38} />
-            <div className="pl-post-author">
-              <strong>{item.authorName || '广场用户'}</strong>
-              <span>{formatRelativeTime(item.createTime)}</span>
-            </div>
-          </header>
-          {item.title && <h2 className="pl-post-title">{item.title}</h2>}
-          {item.text && <p className="pl-post-text">{item.text}</p>}
-          <PostMedia item={item} />
-          <footer className="pl-post-foot">
-            <span><MessageOutlined /> {item.replyCount} 回复</span>
-            <span><LikeOutlined /> {item.diggCount} 赞</span>
-          </footer>
+          <PostMedia item={item} tone={index} />
+          <div className="pl-card-body">
+            <h2 className="pl-post-title">{displayTitle}</h2>
+            <footer className="pl-post-meta">
+              <span className="pl-post-author">
+                <NameAvatar name={item.authorName} src={item.authorAvatar} size={20} />
+                <span>{item.authorName || '广场用户'}</span>
+              </span>
+              <span className="pl-post-engage">
+                <span aria-label={`点赞 ${stats.diggCount}`}><LikeOutlined /> {stats.diggCount}</span>
+                <span aria-label={`评论 ${stats.replyCount}`}><MessageOutlined /> {stats.replyCount}</span>
+              </span>
+            </footer>
+          </div>
         </article>
       );
     }
 
     // topic / booklist：只读，不主动 window.open 外链；点击展开/收起关联书列表
     const books = item.books;
+    const stats = postStats(item);
     const expandable = books.length > 0;
     const isOpen = !!expanded[baseKey];
     const kindLabel = item.type === 'topic' ? '话题' : '书单';
     return (
-      <article className="pl-card pl-group-card" key={reactKey}>
+      <article className={`pl-card pl-group-card pl-group-${item.type}`} key={reactKey}>
         <button
           type="button"
           className={`pl-group-toggle${expandable ? ' clickable' : ''}`}
@@ -199,24 +184,28 @@ export default function Plaza() {
           disabled={!expandable}
           onClick={() => expandable && toggleExpand(baseKey)}
         >
-          <span className="pl-group-cover">
-            <SafeImage src={item.cover} alt="" fallback={<BookOutlined />} />
+          <span className="pl-group-hero">
+            <SafeImage
+              src={item.cover}
+              alt=""
+              className="pl-group-hero-img"
+              fallback={<TextCover item={item} tone={index + 1} />}
+            />
+            <span className="pl-group-badge">{kindLabel}</span>
           </span>
           <span className="pl-group-copy">
-            <span className="pl-group-kicker">{kindLabel}</span>
             <strong className="pl-group-title">{item.title || kindLabel}</strong>
             {item.text && <span className="pl-group-desc">{item.text}</span>}
             <span className="pl-group-meta">
-              {expandable ? `${books.length} 本书` : '暂无关联书籍'}
-              {(item.replyCount > 0 || item.diggCount > 0)
-                ? ` · ${item.replyCount} 回复 · ${item.diggCount} 赞`
-                : ''}
-              {item.createTime > 0 ? ` · ${formatRelativeTime(item.createTime)}` : ''}
+              <span className="pl-group-stats">
+                {expandable ? `${books.length} 本书` : '暂无关联书籍'}
+                {stats.hasEngagement ? ` · ${stats.diggCount} 赞 · ${stats.replyCount} 回复` : ''}
+              </span>
+              {expandable && (
+                <span className="pl-group-chevron">{isOpen ? '收起' : '展开书单'}</span>
+              )}
             </span>
           </span>
-          {expandable && (
-            <span className="pl-group-chevron">{isOpen ? '收起' : '展开书单'}</span>
-          )}
         </button>
         {expandable && isOpen && (
           <ul className="pl-book-list">
@@ -240,6 +229,9 @@ export default function Plaza() {
       </article>
     );
   };
+
+  const banners = state ? state.items.filter((item) => item.type === 'banner') : [];
+  const feedItems = state ? state.items.filter((item) => item.type !== 'banner') : [];
 
   return (
     <div className="mp-page pl-page">
@@ -272,8 +264,29 @@ export default function Plaza() {
         </div>
       ) : state ? (
         <>
+          {banners.length > 0 && (
+            <div className="pl-banners" aria-label="广场活动">
+              {banners.map((item, index) => (
+                <article className="pl-banner-card" key={`${feedItemKey(item)}:${index}`}>
+                  <div className="pl-banner-media">
+                    <SafeImage
+                      src={item.cover}
+                      alt={item.title || '广场活动'}
+                      className="pl-banner-img"
+                      fallback={<span className="pl-banner-fallback">{item.title || '广场活动'}</span>}
+                    />
+                  </div>
+                  <div className="pl-banner-info">
+                    <span className="pl-banner-kicker">活动</span>
+                    <strong className="pl-banner-title">{item.title || item.text || '广场活动'}</strong>
+                    <span className="pl-banner-cta">立即参与 <RightOutlined /></span>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
           <div className="pl-feed">
-            {state.items.map((item, index) => renderFeedItem(item, index))}
+            {feedItems.map((item, index) => renderFeedItem(item, index))}
           </div>
           <div className="mp-list-footer">
             {moreError && <ErrorRetry compact message={moreError} onRetry={() => void loadMore(true)} />}

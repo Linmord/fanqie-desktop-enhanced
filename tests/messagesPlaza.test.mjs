@@ -43,9 +43,12 @@ import {
   plazaMoreParams,
   plazaStateFromFeed,
   postComments,
+  postStats,
+  shareTarget,
   postCommentsParams,
   postDetail,
   postDetailParams,
+  textCover,
   unreadBadgeText,
 } from '../src/services/messagesApi.ts';
 
@@ -735,6 +738,154 @@ test('errorText：优先 Error.message 与字符串，空值回退默认文案',
   assert.equal(errorText({}, '加载失败'), '加载失败');
 });
 
+// ===== 书卡跳转 / 广场视觉辅助函数 =====
+
+test('normalizeImShare：解析 itemId 与 chapterTitle（对象/嵌套/字符串/数字）', () => {
+  const direct = normalizeImShare({
+    book_name: '示例书',
+    book_id: 'b1',
+    item_id: 88,
+    chapter_title: '第一章',
+  });
+  assert.ok(direct);
+  assert.equal(direct.bookId, 'b1');
+  assert.equal(direct.itemId, '88');
+  assert.equal(direct.chapterTitle, '第一章');
+
+  const nested = normalizeImShare({
+    item_info: { bookName: '示例书', bookId: 'b2', chapterId: 'c2', chapterTitle: '第二章' },
+  });
+  assert.ok(nested);
+  assert.equal(nested.itemId, 'c2');
+  assert.equal(nested.chapterTitle, '第二章');
+
+  const fromString = normalizeImShare('{"book_id":"b3","itemId":"c3"}');
+  assert.ok(fromString);
+  assert.equal(fromString.itemId, 'c3');
+  assert.equal(fromString.chapterTitle, '');
+
+  const missing = normalizeImShare({ bookName: '无章节' });
+  assert.ok(missing);
+  assert.equal(missing.itemId, '');
+  assert.equal(missing.chapterTitle, '');
+  assert.equal(normalizeImShare(''), null);
+  assert.equal(normalizeImShare('{bad json'), null);
+});
+
+test('normalizeImMessage：原始 JSON 书卡提取 itemId/chapterTitle 且不露原文', () => {
+  const raw = JSON.stringify({
+    user_id: 'u1',
+    content: [{
+      tp: 8,
+      item_info: {
+        abstract: '匿名简介',
+        author: '匿名作者',
+        book_id: 'b1',
+        item_id: 'c1',
+        chapter_title: '第一章',
+        book_name: '匿名书卡',
+        thumb_url: 'https:\\/\\/example.test\\/c.jpg',
+      },
+    }],
+  });
+  const msg = normalizeImMessage({ type: 'text', text: raw, time: 100 });
+  assert.ok(msg);
+  assert.equal(msg.type, 'share');
+  assert.ok(msg.share);
+  assert.equal(msg.share.bookId, 'b1');
+  assert.equal(msg.share.itemId, 'c1');
+  assert.equal(msg.share.chapterTitle, '第一章');
+  assert.ok(msg.text.includes('匿名书卡'));
+  assert.ok(!msg.text.includes('{'));
+});
+
+test('shareTarget：章节直达 / 书详情 / 安全外链 / 空与危险协议', () => {
+  assert.deepEqual(
+    shareTarget({ bookId: 'b/1', itemId: 'c 1' }),
+    { kind: 'reader', path: '/reader/b%2F1/c%201' },
+  );
+  assert.deepEqual(
+    shareTarget({ bookId: 'b1' }),
+    { kind: 'book', path: '/book/b1' },
+  );
+  assert.deepEqual(
+    shareTarget({ url: 'https://example.test/share?x=1' }),
+    { kind: 'external', url: 'https://example.test/share?x=1' },
+  );
+  assert.deepEqual(
+    shareTarget({ url: 'http://example.test/share' }),
+    { kind: 'external', url: 'http://example.test/share' },
+  );
+  // bookId 优先于 url；itemId 缺 bookId 时退回 url / null
+  assert.deepEqual(shareTarget({ bookId: 'b1', url: 'https://example.test/x' }), { kind: 'book', path: '/book/b1' });
+  assert.deepEqual(shareTarget({ itemId: 'c1', url: 'https://example.test/x' }), { kind: 'external', url: 'https://example.test/x' });
+  assert.equal(shareTarget({ itemId: 'c1' }), null);
+  assert.equal(shareTarget({ url: 'javascript:alert(1)' }), null);
+  assert.equal(shareTarget({ url: 'JavaScript:alert(1)' }), null);
+  assert.equal(shareTarget({ url: 'data:text/html,hi' }), null);
+  assert.equal(shareTarget({ url: '//example.test/x' }), null);
+  assert.equal(shareTarget({ url: 'not a url' }), null);
+  assert.equal(shareTarget({}), null);
+  assert.equal(shareTarget(null), null);
+  assert.equal(shareTarget(undefined), null);
+});
+
+test('textCover / postStats：文字封面截断与只读统计归一化', () => {
+  assert.equal(textCover('  标题  ', '正文'), '标题');
+  assert.equal(textCover('', '第一行\n  第二行  '), '第一行 第二行');
+  assert.equal(textCover('', ''), '');
+  const long = textCover('这是一个很长的标题用于测试截断效果', '', 2, 5);
+  assert.equal(long.length, 10);
+  assert.ok(long.endsWith('…'));
+
+  assert.deepEqual(postStats({ diggCount: 12, replyCount: 3 }), {
+    diggCount: 12,
+    replyCount: 3,
+    collectCount: 0,
+    hasEngagement: true,
+  });
+  assert.deepEqual(postStats({ diggCount: 0, replyCount: 0, collectCount: 2 }), {
+    diggCount: 0,
+    replyCount: 0,
+    collectCount: 2,
+    hasEngagement: true,
+  });
+  assert.deepEqual(postStats({ diggCount: -1, replyCount: 0 }), {
+    diggCount: 0,
+    replyCount: 0,
+    collectCount: 0,
+    hasEngagement: false,
+  });
+});
+
+test('广场/详情 APP 风格源码冒烟：双列瀑布流、文字封面、全部评论与只读提示条', () => {
+  const plaza = readSource('src/pages/Plaza/index.tsx');
+  assert.ok(plaza.includes('pl-feed'));
+  assert.ok(plaza.includes('pl-text-cover'));
+  assert.ok(plaza.includes('textCover('));
+  assert.ok(plaza.includes('postStats('));
+  assert.ok(plaza.includes('pl-banner-card'));
+  assert.ok(plaza.includes('pl-group-badge'));
+  assert.ok(plaza.includes('pl-post-engage'));
+
+  const detail = readSource('src/pages/Plaza/PostDetail.tsx');
+  assert.ok(detail.includes('pl-detail-card'));
+  assert.ok(detail.includes('pl-forum-card'));
+  assert.ok(detail.includes('全部评论'));
+  assert.ok(detail.includes('pl-readonly-note'));
+  assert.ok(detail.includes('当前仅支持浏览，暂不支持评论或点赞'));
+
+  const css = readSource('src/styles/messages-plaza.css');
+  assert.ok(css.includes('.pl-feed'));
+  assert.ok(css.includes('column-count: 2'));
+  assert.ok(css.includes('max-width: 720px'));
+  assert.ok(css.includes('break-inside: avoid'));
+  assert.ok(css.includes('.pl-text-cover'));
+  assert.ok(css.includes('.pl-detail-card'));
+  assert.ok(css.includes('.pl-readonly-note'));
+  assert.ok(css.includes('.mp-chat-share-card.clickable'));
+});
+
 // ===== 页面/路由只读约束（源码级冒烟） =====
 
 test('路由与导航接线：/messages 与 /plaza 子路由、Layout 入口与未读角标', () => {
@@ -774,9 +925,14 @@ test('只读约束：页面不渲染发送框，不直接调用写操作', () =>
     assert.ok(source.includes('当前仅支持浏览'), `${file} 应包含只读提示`);
     assert.ok(!/<textarea\b/i.test(source), `${file} 不应包含输入框`);
     assert.ok(!/<input\b/i.test(source), `${file} 不应包含输入控件`);
-    assert.ok(!/window\.open\s*\(/.test(source), `${file} 不应打开外链`);
+    if (file !== 'src/pages/Messages/GroupChat.tsx') {
+      assert.ok(!/window\.open\s*\(/.test(source), `${file} 不应打开外链`);
+    }
   }
   const groupChat = readSource('src/pages/Messages/GroupChat.tsx');
+  assert.ok(groupChat.includes("window.open(target.url, '_blank', 'noopener,noreferrer')"));
+  assert.ok(!groupChat.includes('window.open(share.url'));
+  assert.ok(groupChat.includes('shareTarget(share)') || groupChat.includes('shareTarget('));
   assert.ok(groupChat.includes('当前仅支持浏览，暂不支持发送消息'));
   assert.ok(groupChat.includes('direction: 3'));
   assert.ok(groupChat.includes('direction: 1'));
@@ -790,4 +946,6 @@ test('只读约束：页面不渲染发送框，不直接调用写操作', () =>
   assert.ok(chatCss.includes('.mp-chat-list'));
   assert.ok(chatCss.includes('overflow-y: auto'));
   assert.ok(chatCss.includes('min-height: 0'));
+  assert.ok(groupChat.includes('imGroups({ limit: 20 })'));
+  assert.ok(!groupChat.includes('imGroups({ limit: 100 })'));
 });
