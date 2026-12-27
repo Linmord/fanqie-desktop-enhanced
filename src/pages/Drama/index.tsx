@@ -96,11 +96,14 @@ import { taskSpeedText } from '@/services/downloadMetrics';
 import { warmDramaCovers } from '@/services/dramaCoverCache';
 import { coverBackgroundSrc, coverSrc, cssUrlValue } from '@/services/coverCache';
 import {
+  hasNativePipBridge,
   matchPipQuality,
   parsePipTime,
   pipEntryModeFor,
   shouldEnterInPagePipOnLeave,
   videoPipToggleAction,
+  watchNativePipBridge,
+  type PipBridgeEventTarget,
 } from '@/services/dramaPipLogic';
 import {
   DramaMediaController,
@@ -190,6 +193,11 @@ const GESTURE_LOCK_MS = 550;
 const SWIPE_MIN_PX = 42; // 宽屏触摸门槛；窄屏拖拽见 dramaNarrowMode
 /** 已消费的页内浮窗交棒序号（模块级，页面重新挂载后仍记得，避免同一快照恢复两次）。 */
 let lastRestoredPipSeq = 0;
+
+function hasNativePipBridgeNow(): boolean {
+  return typeof window !== 'undefined'
+    && hasNativePipBridge(window as unknown as { goPipOpen?: unknown });
+}
 
 function bindAudiobookMediaSession() {
   try {
@@ -499,8 +507,16 @@ export default function Drama() {
     if (typeof window === 'undefined' || pipMode) return false;
     return isOfflineDramaQuery(window.location.search);
   }, [pipMode]);
-  const nativePipBridge = typeof window !== 'undefined'
-    && typeof (window as unknown as { goPipOpen?: unknown }).goPipOpen === 'function';
+  const [nativePipBridge, setNativePipBridge] = useState(hasNativePipBridgeNow);
+  // 第二实例可能晚于首渲染才由壳端补桥（fanqie-shell-ready），这里持续同步桥的有无。
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    return watchNativePipBridge(
+      window as unknown as PipBridgeEventTarget & { goPipOpen?: unknown },
+      typeof document !== 'undefined' ? (document as unknown as PipBridgeEventTarget) : null,
+      setNativePipBridge,
+    );
+  }, []);
   const [nativePipActive, setNativePipActive] = useState(false);
   const nativePipActiveRef = useRef(false);
   nativePipActiveRef.current = nativePipActive;
@@ -2575,7 +2591,8 @@ export default function Drama() {
       goPipClose?: () => unknown;
       goPipIsOpen?: () => unknown;
     };
-    if (!nativePipBridge) return;
+    // 点击时按当前窗口实时判断，别被补桥前的旧闭包锁死。
+    if (typeof bridge.goPipOpen !== 'function') return;
     if (nativePipActiveRef.current) {
       pipCloseByMainPlayRef.current = false;
       if (typeof bridge.goPipIsOpen === 'function') {
@@ -2673,7 +2690,7 @@ export default function Drama() {
       setNativePipActive(false);
       nativePipActiveRef.current = false;
     }
-  }, [data, effectiveQuality, nativePipBridge, pipMode, playbackQuality, portrait, seriesId]);
+  }, [data, effectiveQuality, pipMode, playbackQuality, portrait, seriesId]);
 
   // 画中画窗口上报状态：主窗体据此镜像集数、在关闭时恢复进度。
   pipReportRef.current = () => {
@@ -3163,7 +3180,7 @@ export default function Drama() {
         : !!(videoRef.current && !videoRef.current.paused);
       // 重启引擎时显式带上播放态：暂停中切清晰度不应自行续播。
       startSeriesMode({ startGlobal: globalTime, quality: next, autoPlay: wasPlaying });
-      if (!pipMode && nativePipBridge) {
+      if (!pipMode && hasNativePipBridgeNow()) {
         (window as unknown as { goPipCommand?: (payload: string) => void }).goPipCommand?.(
           JSON.stringify({ type: 'prefs', quality: next }),
         );
@@ -3171,12 +3188,12 @@ export default function Drama() {
       return;
     }
     // 同步给独立画中画窗口：它那边同集换源并 seek 回当前进度。
-    if (!pipMode && nativePipBridge) {
+    if (!pipMode && hasNativePipBridgeNow()) {
       (window as unknown as { goPipCommand?: (payload: string) => void }).goPipCommand?.(
         JSON.stringify({ type: 'prefs', quality: next }),
       );
     }
-  }, [data?.videoId, resolutions, pipMode, nativePipBridge, startSeriesMode]);
+  }, [data?.videoId, resolutions, pipMode, startSeriesMode]);
 
   // 进度每 3 秒落一次盘，别给 localStorage 添麻烦。
   // 同时按实际播放墙钟累计观看时长，发送评论时回传 watch_duration。
@@ -5322,7 +5339,7 @@ export default function Drama() {
                 onToggleRightSide={isFullscreen ? () => setFullRightVisible((value) => !value) : undefined}
                 pipActive={nativePipBridge ? nativePipActive : (videoPipActive || pipModeState === 'inpage')}
                 pipOwnsPlayback={nativePipBridge ? nativePipActive : pipModeState === 'inpage'}
-                onTogglePip={nativePipBridge ? toggleNativePip : toggleBrowserPip}
+                onTogglePip={() => (hasNativePipBridgeNow() ? toggleNativePip() : toggleBrowserPip())}
                 onPlaybackPrefsChange={nativePipBridge && nativePipActive ? (patch) => {
                   (window as unknown as { goPipCommand?: (payload: string) => void }).goPipCommand?.(
                     JSON.stringify({ type: 'prefs', ...patch }),
