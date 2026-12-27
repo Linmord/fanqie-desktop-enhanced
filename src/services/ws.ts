@@ -253,7 +253,7 @@ function connect(): Promise<WebSocket> {
   return pending;
 }
 
-async function call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+export async function call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   const ws = await connect();
   const id = String(++seq);
   return new Promise<T>((resolve, reject) => {

@@ -21,6 +21,12 @@ const Drama = lazy(() => import('./pages/Drama'));
 const AudioNarrationPage = lazy(() => import('./pages/AudioNarration'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Downloads = lazy(() => import('./pages/Downloads'));
+const Messages = lazy(() => import('./pages/Messages'));
+const Notifications = lazy(() => import('./pages/Messages/Notifications'));
+const Groups = lazy(() => import('./pages/Messages/Groups'));
+const GroupChat = lazy(() => import('./pages/Messages/GroupChat'));
+const Plaza = lazy(() => import('./pages/Plaza'));
+const PostDetail = lazy(() => import('./pages/Plaza/PostDetail'));
 
 function Page({ children }: { children: ReactNode }) {
   return (
@@ -113,6 +119,14 @@ export default function App() {
           <Route path="/book/:id" element={<Page><BookDetail /></Page>} />
           <Route path="/settings" element={<Page><Settings /></Page>} />
           <Route path="/downloads" element={<Page><Downloads /></Page>} />
+          {/* 消息中心（只读浏览） */}
+          <Route path="/messages" element={<Page><Messages /></Page>} />
+          <Route path="/messages/notifications" element={<Page><Notifications /></Page>} />
+          <Route path="/messages/groups" element={<Page><Groups /></Page>} />
+          <Route path="/messages/groups/:conversationId" element={<Page><GroupChat /></Page>} />
+          {/* 社区广场（只读浏览） */}
+          <Route path="/plaza" element={<Page><Plaza /></Page>} />
+          <Route path="/plaza/post/:postId" element={<Page><PostDetail /></Page>} />
           {/* 短剧播放页：地址来自首页「短剧」tab 的卡片 */}
           <Route path="/drama/:seriesId" element={<Page><Drama /></Page>} />
         </Route>

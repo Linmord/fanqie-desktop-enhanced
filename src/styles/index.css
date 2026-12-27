@@ -5846,7 +5846,7 @@ body.drama-fullscreen .sidebar-recent-body {
     padding: 10px 0;
   }
 
-  .sidebar-item > span:not(.anticon),
+  .sidebar-item > span:not(.anticon):not(.sidebar-item-badge),
   .sidebar-recent-toggle > span:not(.anticon),
   .sidebar-recent-arrow {
     display: none;
