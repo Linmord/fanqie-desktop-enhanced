@@ -2191,6 +2191,8 @@ export default function Drama() {
       if (!switchBaseDataRef.current) switchBaseDataRef.current = current;
       const lockedQuality = effectiveQuality;
       savedRef.current = null; // 换集不续播，从头放
+      pendingSeekRef.current = null; // 不继承上一集残留的恢复目标
+      resumeSeekPendingRef.current = false;
       setUseBackup(false);
       setPreparing(true);
       setPrewarmReadySource('');
@@ -3110,7 +3112,12 @@ export default function Drama() {
     if (!v || !data) return;
     // 全剧模式的外部 video 由引擎负责 seek/恢复，这里不能按分集逻辑处理全局 currentTime。
     if (seriesActiveRef.current) return;
-    if (pendingSeekRef.current != null) {
+    // 加载/换源期间用户已拖到新目标时，播放器内的 pendingSeekMs 才是最新的；
+    // 旧的换源前进度（pendingSeekRef/savedRef）不得再覆盖它。
+    if (v.hasPendingSeek?.()) {
+      pendingSeekRef.current = null;
+      resumeSeekPendingRef.current = false;
+    } else if (pendingSeekRef.current != null) {
       v.currentTime = pendingSeekRef.current;
       pendingSeekRef.current = null;
       resumeSeekPendingRef.current = false;

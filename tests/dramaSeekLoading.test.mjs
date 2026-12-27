@@ -547,3 +547,82 @@ test('原生播放已缓冲位置拖动：不误报加载指示', async () => {
   controller.unload();
   cleanupEnvironment(env);
 });
+
+test('加载元数据回调遇到最新用户 seek：旧 pendingSeekRef 不得覆盖新目标（hasPendingSeek 守卫）', async () => {
+  const env = setupEnvironment();
+  const controller = new DramaMediaController();
+  const { host, stage } = makeHost();
+  controller.attach(host, stage);
+  controller.setSource(streamUrl('ep2'));
+  let metadataSawPending = null;
+  controller.setHandlers({
+    onLoadedMetadata: () => {
+      metadataSawPending = controller.hasPendingSeek();
+      // 模拟页面旧逻辑：若未识别播放器已有最新 seek，会把上次的 pendingSeekRef/savedRef 写回。
+      if (!controller.hasPendingSeek()) controller.currentTime = 10;
+    },
+  });
+  controller.load();
+  // 换集加载中用户拖到 35s：这是最新目标，加载完成后不得被旧的 10s 覆盖。
+  controller.currentTime = 35;
+  assert.equal(controller.hasPendingSeek(), true, '加载期间的拖动应被识别为最新待应用目标');
+  await flush(10);
+  const first = streamWorker(env, 0);
+  feedStream(first.worker, first.job);
+  await flush(60);
+
+  assert.equal(metadataSawPending, true, 'metadata 回调时 controller 应报告 hasPendingSeek');
+  assert.equal(env.workers.length, 2, '应只为最新目标重建一次流式会话');
+  const second = streamWorker(env, 1);
+  assert.equal(second.job.startTime, 35, '加载完成后必须落到用户最新目标而不是旧 pendingSeekRef');
+  feedStream(second.worker, second.job);
+  await flush(60);
+  assert.equal(controller.currentTime, 35, '最终当前时间应为最新目标 35s');
+  controller.unload();
+  cleanupEnvironment(env);
+});
+
+test('applyPlayerSeek 完成后清空 seekPromise，后续 applyPendingSeekAfterLoad 不被已完成的 Promise 阻塞', async () => {
+  const env = setupEnvironment();
+  const { controller } = await loadStreamingController(env);
+  await controller.play();
+
+  controller.currentTime = 20;
+  await flush(30);
+  const second = streamWorker(env, 1);
+  assert.equal(second.job.startTime, 20);
+  feedStream(second.worker, second.job);
+  await flush(60);
+  assert.equal(controller.currentTime, 20);
+  assert.equal(controller.seekPromise, null, 'seek 完成后必须释放 seekPromise');
+
+  // 模拟加载收尾：页面已把 targets 清掉，此刻才应用用户最新的 pendingSeekMs。
+  controller.pendingSeekMs = 40000;
+  controller.applyPendingSeekAfterLoad();
+  await flush(30);
+  assert.equal(env.workers.length, 3, '已完成的旧 Promise 不应阻塞新的 pending seek');
+  assert.equal(streamWorker(env, 2).job.startTime, 40);
+  feedStream(streamWorker(env, 2).worker, streamWorker(env, 2).job);
+  await flush(60);
+  assert.equal(controller.currentTime, 40);
+  controller.unload();
+  cleanupEnvironment(env);
+});
+
+test('页面换集/元数据接线：手动切集清空旧 pendingSeekRef，已有最新 seek 时跳过旧进度回填', () => {
+  const page = readFileSync(path.resolve('src/pages/Drama/index.tsx'), 'utf8');
+  assert.match(
+    page,
+    /savedRef\.current = null;[^\n]*\n\s*pendingSeekRef\.current = null;[^\n]*\n\s*resumeSeekPendingRef\.current = false;/,
+    '手动切集必须清空上一集残留的 pendingSeekRef/resumeSeekPendingRef',
+  );
+  assert.match(
+    page,
+    /if \(v\.hasPendingSeek\?\.\(\)\) \{\s*pendingSeekRef\.current = null;\s*resumeSeekPendingRef\.current = false;\s*\} else if \(pendingSeekRef\.current != null\) \{/,
+    'onLoadedMetadata 必须优先保留播放器内最新的 pendingSeekMs，跳过旧 pendingSeekRef',
+  );
+  const media = readFileSync(path.resolve('src/services/dramaMedia.ts'), 'utf8');
+  assert.match(media, /hasPendingSeek\(\): boolean \{\s*return this\.pendingSeekMs != null;/);
+  assert.match(media, /if \(this\.seekRequestId === requestId\) this\.seekPromise = null;/);
+});
+

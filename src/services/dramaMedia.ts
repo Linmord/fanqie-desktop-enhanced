@@ -71,6 +71,8 @@ export interface DramaMediaElement {
   removeEventListener(type: string, listener: () => void): void;
   closest(selector: string): Element | null;
   getVideoElement?(): HTMLVideoElement | null;
+  /** 是否有用户拖动产生、尚未落到播放器上的最新 seek 目标。 */
+  hasPendingSeek?(): boolean;
 }
 
 type DramaSlideDirection = 'up' | 'down';
@@ -1443,6 +1445,10 @@ export class DramaMediaController implements DramaMediaElement {
     this.seek(seconds);
   }
 
+  hasPendingSeek(): boolean {
+    return this.pendingSeekMs != null;
+  }
+
   get duration(): number {
     if (this.externalVideo) {
       const d = this.externalVideo.duration;
@@ -2667,11 +2673,13 @@ export class DramaMediaController implements DramaMediaElement {
     const isCurrent = () => this.seekRequestId === requestId && this.pendingSeekMs === targetMs;
     try {
       const request = player.seek(targetMs).then(() => {
+        if (this.seekRequestId === requestId) this.seekPromise = null;
         if (!isCurrent()) return;
         this.pendingSeekMs = null;
         // 加载指示由播放器 seekBuffered 事件撤销，避免 400ms seekVideoTo 超时后画面还黑着提示先消失。
         this.syncCurrentFromPlayer();
       }).catch(() => {
+        if (this.seekRequestId === requestId) this.seekPromise = null;
         if (!isCurrent()) return;
         this.pendingSeekMs = null;
         this.setSeekBuffering(false);
