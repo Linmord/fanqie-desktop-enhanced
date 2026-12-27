@@ -27,6 +27,8 @@ const Groups = lazy(() => import('./pages/Messages/Groups'));
 const GroupChat = lazy(() => import('./pages/Messages/GroupChat'));
 const Plaza = lazy(() => import('./pages/Plaza'));
 const PostDetail = lazy(() => import('./pages/Plaza/PostDetail'));
+const Circles = lazy(() => import('./pages/Circles'));
+const Circle = lazy(() => import('./pages/Circles/Circle'));
 
 function Page({ children }: { children: ReactNode }) {
   return (
@@ -127,6 +129,9 @@ export default function App() {
           {/* 社区广场（只读浏览） */}
           <Route path="/plaza" element={<Page><Plaza /></Page>} />
           <Route path="/plaza/post/:postId" element={<Page><PostDetail /></Page>} />
+          {/* 话题圈 / 圈子（只读浏览） */}
+          <Route path="/circles" element={<Page><Circles /></Page>} />
+          <Route path="/circle/:forumId" element={<Page><Circle /></Page>} />
           {/* 短剧播放页：地址来自首页「短剧」tab 的卡片 */}
           <Route path="/drama/:seriesId" element={<Page><Drama /></Page>} />
         </Route>

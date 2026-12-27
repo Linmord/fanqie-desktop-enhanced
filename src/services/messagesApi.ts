@@ -223,6 +223,12 @@ export interface PostItem extends FeedItem {
   forumTitle: string;
   forumCover: string;
   forumSchema: string;
+  forumLikeCount: number;
+  forumReplyCount: number;
+  forumCollectCount: number;
+  forumViewCount: number;
+  forumDiscussionCount: number;
+  forumUpdatedAt: number;
 }
 
 export interface PlazaCell {
@@ -948,6 +954,12 @@ function normalizePostItem(raw: unknown): PostItem | null {
     forumTitle: toText(src.forumTitle),
     forumCover: toText(src.forumCover),
     forumSchema: toText(src.forumSchema),
+    forumLikeCount: toCount(src.forumLikeCount ?? src.forum_like_count),
+    forumReplyCount: toCount(src.forumReplyCount ?? src.forum_reply_count),
+    forumCollectCount: toCount(src.forumCollectCount ?? src.forum_collect_count),
+    forumViewCount: toCount(src.forumViewCount ?? src.forum_view_count),
+    forumDiscussionCount: toCount(src.forumDiscussionCount ?? src.forum_discussion_count),
+    forumUpdatedAt: toCount(src.forumUpdatedAt ?? src.forum_updated_at),
   };
 }
 

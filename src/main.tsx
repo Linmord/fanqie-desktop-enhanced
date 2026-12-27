@@ -25,6 +25,7 @@ import './styles/drama-theater-mobile.css';
 import './styles/about.css';
 import './styles/downloads.css';
 import './styles/messages-plaza.css';
+import './styles/circles.css';
 import './styles/message-toast.css';
 
 // antd 静态方法（message.xxx）拿不到 ConfigProvider 的 token，深色主题下是白条。

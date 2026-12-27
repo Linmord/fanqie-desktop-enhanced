@@ -6,6 +6,7 @@ import {
   LikeOutlined,
   MessageOutlined,
   PictureOutlined,
+  RightOutlined,
   StarOutlined,
 } from '@ant-design/icons';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -27,6 +28,11 @@ import {
   type PostDetailData,
   type PostItem,
 } from '@/services/messagesApi';
+import {
+  circlePath,
+  forumPreviewFromPost,
+  forumStatsText,
+} from '@/services/circlesApi';
 
 function safeDecode(value: string): string {
   try {
@@ -108,8 +114,11 @@ export default function PlazaPostDetail() {
   const fromPlaza = Boolean(
     (location.state as { fromPlaza?: boolean } | null)?.fromPlaza,
   );
+  const fromCircle = Boolean(
+    (location.state as { fromCircle?: boolean } | null)?.fromCircle,
+  );
   const goBack = () => {
-    if (fromPlaza) {
+    if (fromCircle || fromPlaza) {
       nav(-1);
     } else {
       nav('/plaza');
@@ -211,7 +220,9 @@ export default function PlazaPostDetail() {
         <div className="empty-state mp-empty">
           <CommentOutlined className="mp-empty-icon" />
           <p>帖子不存在或已删除</p>
-          <button type="button" className="mp-load-more" onClick={goBack}>返回广场</button>
+          <button type="button" className="mp-load-more" onClick={goBack}>
+            {fromCircle ? '返回圈子' : '返回广场'}
+          </button>
         </div>
       ) : post && stats ? (
         <>
@@ -230,8 +241,19 @@ export default function PlazaPostDetail() {
               {post.title && <h1 className="pl-detail-title">{post.title}</h1>}
               {post.text && <p className="pl-detail-text">{post.text}</p>}
 
-              {post.forumTitle && (
-                <div className="pl-forum-card">
+              {(post.forumTitle || post.forumId) && (
+                <button
+                  type="button"
+                  className={`pl-forum-card${post.forumId ? ' clickable' : ''}`}
+                  disabled={!post.forumId}
+                  onClick={() => {
+                    if (!post.forumId) return;
+                    nav(circlePath(post.forumId), {
+                      state: { forum: forumPreviewFromPost(post) },
+                    });
+                  }}
+                  aria-label={`进入${post.forumTitle || '圈子'}`}
+                >
                   <span className="pl-forum-cover">
                     <SafeImage
                       src={post.forumCover}
@@ -241,12 +263,15 @@ export default function PlazaPostDetail() {
                   </span>
                   <span className="pl-forum-copy">
                     <span className="pl-forum-kicker">话题 / 圈子</span>
-                    <strong>{post.forumTitle}</strong>
-                    <span className="pl-forum-stats">
-                      {stats.diggCount} 赞 · {stats.replyCount} 评论 · {stats.collectCount} 收藏
-                    </span>
+                    <strong>{post.forumTitle || '圈子'}</strong>
+                    <span className="pl-forum-stats">{forumStatsText(post)}</span>
                   </span>
-                </div>
+                  {post.forumId && (
+                    <span className="pl-forum-arrow" aria-hidden>
+                      <RightOutlined />
+                    </span>
+                  )}
+                </button>
               )}
 
               <div className="pl-detail-meta-row">

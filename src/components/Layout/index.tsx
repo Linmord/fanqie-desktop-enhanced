@@ -7,6 +7,7 @@ import {
   BookOutlined,
   MessageOutlined,
   CompassOutlined,
+  UsergroupAddOutlined,
   UserOutlined,
   DesktopOutlined,
   SunOutlined,
@@ -58,6 +59,7 @@ const navItems = [
   { to: '/search', icon: <SearchOutlined />, label: '搜索' },
   // 历史并进了书架页的选项卡，导航里不再单独占一项
   { to: '/bookshelf', icon: <BookOutlined />, label: '书架' },
+  { to: '/circles', icon: <UsergroupAddOutlined />, label: '圈子' },
   { to: '/downloads', icon: <DownloadOutlined />, label: '下载' },
   { to: '/messages', icon: <MessageOutlined />, label: '消息' },
   { to: '/plaza', icon: <CompassOutlined />, label: '广场' },
