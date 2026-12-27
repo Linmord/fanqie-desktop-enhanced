@@ -275,6 +275,15 @@ export interface PlazaFeedState {
   items: FeedItem[];
 }
 
+export interface PlazaFeedCacheEntry {
+  state: PlazaFeedState;
+  scrollTop: number;
+  savedAt: number;
+}
+
+export const PLAZA_FEED_CACHE_TTL_MS = 5 * 60 * 1000;
+export const PLAZA_FILTER_AUTO_FETCH_LIMIT = 3;
+
 export interface ImMediaView {
   /** 是图片/贴纸消息（含缺少 url 的情况） */
   isMedia: boolean;
@@ -1139,6 +1148,34 @@ export function feedItemKey(item: FeedItem): string {
   return `${item.type}:${item.id || item.title || item.createTime}`;
 }
 
+function plazaText(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+}
+
+const PLAZA_PLACEHOLDER_TEXTS = new Set(['暂无关联书籍', '暂无书籍']);
+const PLAZA_KIND_LABELS = new Set(['书单', '话题']);
+
+/** 过滤广场中无意义的占位卡：banner 一律丢弃，空书单/空话题占位也丢弃 */
+export function isMeaningfulPlazaItem(item: FeedItem): boolean {
+  if (item.type === 'banner') return false;
+  if (item.type === 'booklist') return item.books.length > 0;
+  if (item.type === 'topic') {
+    if (item.books.length > 0) return true;
+    const title = plazaText(item.title);
+    const text = plazaText(item.text);
+    const cover = plazaText(item.cover);
+    if (!title && !text && !cover) return false;
+    const placeholderTitle = !title || PLAZA_KIND_LABELS.has(title);
+    const placeholderText = !text || PLAZA_PLACEHOLDER_TEXTS.has(text);
+    if (placeholderTitle && placeholderText && (!cover || PLAZA_KIND_LABELS.has(title))) return false;
+  }
+  return true;
+}
+
+export function filterPlazaItems(items: FeedItem[]): FeedItem[] {
+  return items.filter(isMeaningfulPlazaItem);
+}
+
 export function flattenPlazaItems(cells: PlazaCell[]): FeedItem[] {
   const items: FeedItem[] = [];
   for (const cell of cells) {
@@ -1151,17 +1188,20 @@ export function flattenPlazaItems(cells: PlazaCell[]): FeedItem[] {
 }
 
 export function plazaStateFromFeed(feed: PlazaFeedResult): PlazaFeedState {
-  const items = flattenPlazaItems(feed.cells);
+  const rawItems = flattenPlazaItems(feed.cells);
+  const items = filterPlazaItems(rawItems);
   return {
     sessionId: feed.sessionId,
     nextOffset: feed.nextOffset,
-    hasMore: feed.hasMore && items.length > 0,
+    // 整页都被过滤掉但服务端还有下一页时保留 hasMore，交给页面自动续拉
+    hasMore: feed.hasMore && rawItems.length > 0,
     items,
   };
 }
 
 export function appendPlazaPage(previous: PlazaFeedState, next: PlazaFeedResult): PlazaFeedState {
-  const incoming = flattenPlazaItems(next.cells);
+  const rawIncoming = flattenPlazaItems(next.cells);
+  const incoming = filterPlazaItems(rawIncoming);
   const seen = new Set(previous.items.map(feedItemKey));
   const appended = incoming.filter((item) => {
     const key = feedItemKey(item);
@@ -1169,16 +1209,57 @@ export function appendPlazaPage(previous: PlazaFeedState, next: PlazaFeedResult)
     seen.add(key);
     return true;
   });
+  const filteredOut = rawIncoming.length > 0 && incoming.length === 0;
   return {
     sessionId: next.sessionId || previous.sessionId,
     nextOffset: next.nextOffset > 0 ? next.nextOffset : previous.nextOffset,
-    hasMore: next.hasMore && incoming.length > 0 && appended.length > 0,
+    // 整页被过滤时可继续；纯重复页/空页则停止，避免死循环
+    hasMore: next.hasMore && rawIncoming.length > 0 && (appended.length > 0 || filteredOut),
     items: [...previous.items, ...appended],
   };
 }
 
 export function canLoadMorePlaza(state: Pick<PlazaFeedState, 'hasMore' | 'items'> | null): boolean {
   return !!state && state.hasMore && state.items.length > 0;
+}
+
+let plazaFeedCacheEntry: PlazaFeedCacheEntry | null = null;
+
+/** 读取广场内存缓存；超过 5 分钟自动失效 */
+export function readPlazaFeedCache(now = Date.now()): PlazaFeedCacheEntry | null {
+  const entry = plazaFeedCacheEntry;
+  if (!entry) return null;
+  if (now - entry.savedAt > PLAZA_FEED_CACHE_TTL_MS || now < entry.savedAt) {
+    plazaFeedCacheEntry = null;
+    return null;
+  }
+  return entry;
+}
+
+export function writePlazaFeedCache(
+  state: PlazaFeedState,
+  scrollTop = 0,
+  now = Date.now(),
+): PlazaFeedCacheEntry {
+  const entry: PlazaFeedCacheEntry = {
+    state: { ...state, items: [...state.items] },
+    scrollTop: Number.isFinite(scrollTop) ? Math.max(0, scrollTop) : 0,
+    savedAt: now,
+  };
+  plazaFeedCacheEntry = entry;
+  return entry;
+}
+
+export function updatePlazaFeedCacheScroll(scrollTop: number): void {
+  if (!plazaFeedCacheEntry) return;
+  plazaFeedCacheEntry = {
+    ...plazaFeedCacheEntry,
+    scrollTop: Number.isFinite(scrollTop) ? Math.max(0, scrollTop) : 0,
+  };
+}
+
+export function clearPlazaFeedCache(): void {
+  plazaFeedCacheEntry = null;
 }
 
 export function errorText(err: unknown, fallback = '加载失败'): string {

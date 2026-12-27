@@ -9,9 +9,12 @@ import {
   canLoadMoreItems,
   canLoadMorePlaza,
   cleanMediaUrl,
+  clearPlazaFeedCache,
   errorText,
   feedItemKey,
+  filterPlazaItems,
   flattenPlazaItems,
+  isMeaningfulPlazaItem,
   formatRelativeTime,
   imGroups,
   imGroupsParams,
@@ -37,6 +40,7 @@ import {
   normalizePlazaFeed,
   normalizePostDetail,
   orderImMessages,
+  PLAZA_FEED_CACHE_TTL_MS,
   plazaFeed,
   plazaFeedParams,
   plazaMore,
@@ -48,7 +52,10 @@ import {
   postCommentsParams,
   postDetail,
   postDetailParams,
+  readPlazaFeedCache,
   textCover,
+  updatePlazaFeedCacheScroll,
+  writePlazaFeedCache,
   unreadBadgeText,
 } from '../src/services/messagesApi.ts';
 
@@ -668,6 +675,102 @@ test('plazaStateFromFeed / appendPlazaPage：hasMore 且 items 非空才可继�
   assert.equal(canLoadMorePlaza(null), false);
 });
 
+test('filterPlazaItems：丢弃 banner、空书单/空占位话题，保留帖子与有书书单', () => {
+  const base = {
+    title: '', text: '', authorName: '', authorAvatar: '', cover: '',
+    replyCount: 0, diggCount: 0, createTime: 0, images: [], books: [], schema: '', forumId: '',
+  };
+  const make = (overrides) => ({ ...base, ...overrides });
+  const items = [
+    make({ type: 'banner', id: 'b1', title: '活动', cover: 'https://example.test/b.jpg' }),
+    make({ type: 'booklist', id: 'bl-empty', title: '书单', text: '暂无关联书籍' }),
+    make({ type: 'booklist', id: 'bl-empty-with-cover', title: '书单', cover: 'https://example.test/c.jpg' }),
+    make({
+      type: 'booklist',
+      id: 'bl-ok',
+      title: '书单',
+      books: [{ id: 'book1', title: '书', author: '作者', cover: '' }],
+    }),
+    make({ type: 'topic', id: 'tp-placeholder', title: '书单', text: '暂无关联书籍' }),
+    make({ type: 'topic', id: 'tp-all-empty' }),
+    make({ type: 'topic', id: 'tp-ok', title: '真实话题', text: '讨论内容' }),
+    make({
+      type: 'topic',
+      id: 'tp-books',
+      title: '有书话题',
+      books: [{ id: 'book2', title: '书', author: '作者', cover: '' }],
+    }),
+    make({ type: 'post', id: 'p1', title: '帖子' }),
+  ];
+  assert.equal(isMeaningfulPlazaItem(items[0]), false);
+  assert.deepEqual(
+    filterPlazaItems(items).map((item) => item.id),
+    ['bl-ok', 'tp-ok', 'tp-books', 'p1'],
+  );
+});
+
+test('plazaStateFromFeed / appendPlazaPage：整页过滤为空时保留 hasMore 供自动续拉', () => {
+  const base = {
+    title: '', text: '', authorName: '', authorAvatar: '', cover: '',
+    replyCount: 0, diggCount: 0, createTime: 0, images: [], books: [], schema: '', forumId: '',
+  };
+  const make = (overrides) => ({ ...base, ...overrides });
+  const cell = (items) => ({ name: '推荐', showType: 384, items });
+  const banner = make({ type: 'banner', id: 'b1', cover: 'https://example.test/b.jpg' });
+  const emptyBooklist = make({ type: 'booklist', id: 'bl-empty', title: '书单', text: '暂无关联书籍' });
+
+  const filteredPage = plazaStateFromFeed({
+    sessionId: 's1',
+    nextOffset: 20,
+    hasMore: true,
+    cells: [cell([banner, emptyBooklist])],
+  });
+  assert.equal(filteredPage.items.length, 0);
+  assert.equal(filteredPage.hasMore, true);
+  assert.equal(canLoadMorePlaza(filteredPage), false);
+
+  const next = appendPlazaPage(filteredPage, {
+    sessionId: '',
+    nextOffset: 40,
+    hasMore: true,
+    cells: [cell([make({ type: 'post', id: 'p1', title: '帖子' }), banner])],
+  });
+  assert.deepEqual(next.items.map((item) => item.id), ['p1']);
+  assert.equal(next.sessionId, 's1');
+  assert.equal(next.nextOffset, 40);
+  assert.equal(next.hasMore, true);
+  assert.equal(canLoadMorePlaza(next), true);
+});
+
+test('plazaFeedCache：保存列表与滚动位置、5 分钟过期、清空', () => {
+  const post = {
+    type: 'post', id: 'p1', title: '帖子', text: '', authorName: '', authorAvatar: '', cover: '',
+    replyCount: 0, diggCount: 0, createTime: 0, images: [], books: [], schema: '', forumId: '',
+  };
+  const state = { sessionId: 's1', nextOffset: 20, hasMore: true, items: [post] };
+  clearPlazaFeedCache();
+  assert.equal(readPlazaFeedCache(1000), null);
+
+  writePlazaFeedCache(state, 240, 1000);
+  const hit = readPlazaFeedCache(1000 + PLAZA_FEED_CACHE_TTL_MS);
+  assert.ok(hit);
+  assert.equal(hit.state.sessionId, 's1');
+  assert.equal(hit.state.nextOffset, 20);
+  assert.equal(hit.state.hasMore, true);
+  assert.deepEqual(hit.state.items.map((item) => item.id), ['p1']);
+  assert.equal(hit.scrollTop, 240);
+
+  updatePlazaFeedCacheScroll(360);
+  assert.equal(readPlazaFeedCache(2000).scrollTop, 360);
+  assert.equal(readPlazaFeedCache(1000 + PLAZA_FEED_CACHE_TTL_MS + 1), null);
+  assert.equal(readPlazaFeedCache(2000), null);
+
+  writePlazaFeedCache(state, -5, 3000);
+  assert.equal(readPlazaFeedCache(3000).scrollTop, 0);
+  clearPlazaFeedCache();
+  assert.equal(readPlazaFeedCache(3000), null);
+});
+
 // ===== 图片/表情辅助 =====
 
 test('imMediaView：图片/贴纸返回媒体标记与兜底文案，无 url 用占位', () => {
@@ -864,7 +967,13 @@ test('广场/详情 APP 风格源码冒烟：双列瀑布流、文字封面、�
   assert.ok(plaza.includes('pl-text-cover'));
   assert.ok(plaza.includes('textCover('));
   assert.ok(plaza.includes('postStats('));
-  assert.ok(plaza.includes('pl-banner-card'));
+  assert.ok(!plaza.includes('pl-banner-card'));
+  assert.ok(!plaza.includes('pl-banners'));
+  assert.ok(plaza.includes('readPlazaFeedCache('));
+  assert.ok(plaza.includes('writePlazaFeedCache('));
+  assert.ok(plaza.includes('fromPlaza: true'));
+  assert.ok(plaza.includes("closest<HTMLElement>('.content')"));
+  assert.ok(plaza.includes('pendingScrollRef'));
   assert.ok(plaza.includes('pl-group-badge'));
   assert.ok(plaza.includes('pl-post-engage'));
 
@@ -874,6 +983,9 @@ test('广场/详情 APP 风格源码冒烟：双列瀑布流、文字封面、�
   assert.ok(detail.includes('全部评论'));
   assert.ok(detail.includes('pl-readonly-note'));
   assert.ok(detail.includes('当前仅支持浏览，暂不支持评论或点赞'));
+  assert.ok(detail.includes('fromPlaza'));
+  assert.ok(detail.includes("nav('/plaza')"));
+  assert.ok(detail.includes('nav(-1)'));
 
   const css = readSource('src/styles/messages-plaza.css');
   assert.ok(css.includes('.pl-feed'));

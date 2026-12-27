@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   CommentOutlined,
   InfoCircleOutlined,
@@ -102,8 +102,19 @@ function CommentImages({ images }: { images: string[] }) {
 
 export default function PlazaPostDetail() {
   const nav = useNavigate();
+  const location = useLocation();
   const params = useParams();
   const postId = safeDecode(params.postId || '');
+  const fromPlaza = Boolean(
+    (location.state as { fromPlaza?: boolean } | null)?.fromPlaza,
+  );
+  const goBack = () => {
+    if (fromPlaza) {
+      nav(-1);
+    } else {
+      nav('/plaza');
+    }
+  };
 
   const [detail, setDetail] = useState<PostDetailData | null>(null);
   const [comments, setComments] = useState<PagedData<PostComment> | null>(null);
@@ -187,7 +198,7 @@ export default function PlazaPostDetail() {
       <SubpageHeader
         title="帖子详情"
         subtitle="当前仅支持浏览，暂不支持点赞、收藏或评论"
-        onBack={() => nav('/plaza')}
+        onBack={goBack}
       />
 
       {loading && !detail ? (
@@ -200,7 +211,7 @@ export default function PlazaPostDetail() {
         <div className="empty-state mp-empty">
           <CommentOutlined className="mp-empty-icon" />
           <p>帖子不存在或已删除</p>
-          <button type="button" className="mp-load-more" onClick={() => nav('/plaza')}>返回广场</button>
+          <button type="button" className="mp-load-more" onClick={goBack}>返回广场</button>
         </div>
       ) : post && stats ? (
         <>

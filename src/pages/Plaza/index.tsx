@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   CompassOutlined,
   LikeOutlined,
   MessageOutlined,
   ReloadOutlined,
-  RightOutlined,
 } from '@ant-design/icons';
 import ErrorRetry from '@/components/ErrorRetry';
 import InlineLoading from '@/components/InlineLoading';
@@ -14,16 +13,44 @@ import SafeImage from '@/components/SafeImage';
 import {
   appendPlazaPage,
   canLoadMorePlaza,
+  clearPlazaFeedCache,
   errorText,
   feedItemKey,
+  PLAZA_FILTER_AUTO_FETCH_LIMIT,
   plazaFeed,
   plazaMore,
   plazaStateFromFeed,
   postStats,
+  readPlazaFeedCache,
   textCover,
+  updatePlazaFeedCacheScroll,
+  writePlazaFeedCache,
   type FeedItem,
   type PlazaFeedState,
 } from '@/services/messagesApi';
+
+/** 广场实际滚动容器是 Layout 的 main.content；没有时回退到 window */
+function plazaScrollContainer(from?: HTMLElement | null): HTMLElement | null {
+  if (from) {
+    const closest = from.closest<HTMLElement>('.content');
+    if (closest) return closest;
+  }
+  return document.querySelector<HTMLElement>('.content');
+}
+
+function readPlazaScrollTop(container: HTMLElement | null): number {
+  if (container) return container.scrollTop;
+  return typeof window !== 'undefined' ? window.scrollY : 0;
+}
+
+function restorePlazaScrollTop(container: HTMLElement | null, top: number): void {
+  const next = Math.max(0, Number.isFinite(top) ? top : 0);
+  if (container) {
+    container.scrollTop = next;
+  } else if (typeof window !== 'undefined') {
+    window.scrollTo(0, next);
+  }
+}
 
 /** 无图帖子/话题的文字封面：大号粗体显示标题或正文前几行，像 APP 自动生成的大字封面 */
 function TextCover({ item, tone = 0 }: { item: FeedItem; tone?: number }) {
@@ -55,8 +82,11 @@ function PostMedia({ item, tone = 0 }: { item: FeedItem; tone?: number }) {
 
 export default function Plaza() {
   const nav = useNavigate();
-  const [state, setState] = useState<PlazaFeedState | null>(null);
-  const [loading, setLoading] = useState(true);
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  // 5 分钟内的内存缓存：从详情/侧栏返回时直接用，不再发 plazaFeed 被 loading 覆盖
+  const [initialCache] = useState(() => readPlazaFeedCache());
+  const [state, setState] = useState<PlazaFeedState | null>(() => initialCache?.state ?? null);
+  const [loading, setLoading] = useState(!initialCache);
   const [error, setError] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState('');
@@ -65,48 +95,145 @@ export default function Plaza() {
   const moreBusyRef = useRef(false);
   const requestRef = useRef(request);
   requestRef.current = request;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const pendingScrollRef = useRef<number | null>(initialCache ? initialCache.scrollTop : null);
+
+  // 布局提交后恢复滚动位置（缓存命中恢复上次位置；首屏/刷新成功恢复顶部 0）
+  useLayoutEffect(() => {
+    const target = pendingScrollRef.current;
+    if (target === null) return;
+    pendingScrollRef.current = null;
+    restorePlazaScrollTop(plazaScrollContainer(pageRef.current), target);
+  }, [state]);
+
+  // 记录真实滚动容器的位置，侧边栏切走/浏览器返回时缓存中的位置也是最新的
+  useEffect(() => {
+    const container = plazaScrollContainer(pageRef.current);
+    if (container) {
+      const onScroll = () => updatePlazaFeedCacheScroll(container.scrollTop);
+      container.addEventListener('scroll', onScroll, { passive: true });
+      return () => container.removeEventListener('scroll', onScroll);
+    }
+    if (typeof window !== 'undefined') {
+      const onWindowScroll = () => updatePlazaFeedCacheScroll(window.scrollY);
+      window.addEventListener('scroll', onWindowScroll, { passive: true });
+      return () => window.removeEventListener('scroll', onWindowScroll);
+    }
+    return undefined;
+  }, []);
 
   useEffect(() => {
+    // 命中有效缓存且不是手动刷新：不发任何请求（StrictMode 下两次 mount 都会命中这里）
+    if (request.nonce === 0 && initialCache) return;
     let alive = true;
+    const nonce = request.nonce;
     setLoading(true);
     setError('');
     setMoreError('');
     moreBusyRef.current = false;
     setLoadingMore(false);
     setExpanded({});
-    plazaFeed(request.refresh ? { refresh: true } : {})
-      .then((res) => {
-        if (alive) setState(plazaStateFromFeed(res));
-      })
+    if (request.refresh) {
+      clearPlazaFeedCache();
+      restorePlazaScrollTop(plazaScrollContainer(pageRef.current), 0);
+      stateRef.current = null;
+      setState(null);
+    }
+
+    const run = async () => {
+      const res = await plazaFeed(request.refresh ? { refresh: true } : {});
+      if (!alive || requestRef.current.nonce !== nonce) return;
+      let nextState = plazaStateFromFeed(res);
+      let extra = 0;
+      // 本页全被过滤掉但服务端还有更多：自动续拉，最多连续 3 页，防止卡空页/死循环
+      while (
+        nextState.items.length === 0 &&
+        nextState.hasMore &&
+        extra < PLAZA_FILTER_AUTO_FETCH_LIMIT
+      ) {
+        extra += 1;
+        const more = await plazaMore({
+          sessionId: nextState.sessionId || undefined,
+          nextOffset: nextState.nextOffset,
+        });
+        if (!alive || requestRef.current.nonce !== nonce) return;
+        nextState = appendPlazaPage(nextState, more);
+      }
+      if (!alive || requestRef.current.nonce !== nonce) return;
+      pendingScrollRef.current = 0;
+      stateRef.current = nextState;
+      setState(nextState);
+      // 自动续拉达到上限仍为空且还有更多时先不写缓存，避免把未加载完的空状态锁 5 分钟
+      if (nextState.items.length > 0 || !nextState.hasMore) {
+        writePlazaFeedCache(nextState, 0);
+      }
+    };
+
+    void run()
       .catch((err) => {
-        if (alive) setError(errorText(err, '广场加载失败'));
+        if (alive && requestRef.current.nonce === nonce) {
+          setError(errorText(err, '广场加载失败'));
+        }
       })
       .finally(() => {
         if (alive) setLoading(false);
       });
+
     return () => {
       alive = false;
     };
-  }, [request]);
+  }, [request, initialCache]);
 
   const refresh = () => {
+    clearPlazaFeedCache();
+    restorePlazaScrollTop(plazaScrollContainer(pageRef.current), 0);
     setRequest((prev) => ({ refresh: true, nonce: prev.nonce + 1 }));
   };
 
   const loadMore = async (retry = false) => {
-    if (!state || moreBusyRef.current) return;
-    if (!retry && (!state.hasMore || state.items.length === 0)) return;
+    const current = stateRef.current;
+    if (!current || moreBusyRef.current) return;
+    if (!retry && (!current.hasMore || current.items.length === 0)) return;
     const nonce = requestRef.current.nonce;
     moreBusyRef.current = true;
     setLoadingMore(true);
     setMoreError('');
     try {
-      const res = await plazaMore({
-        sessionId: state.sessionId || undefined,
-        nextOffset: state.nextOffset,
-      });
+      let nextState = current;
+      let extra = 0;
+      do {
+        const res = await plazaMore({
+          sessionId: nextState.sessionId || undefined,
+          nextOffset: nextState.nextOffset,
+        });
+        if (requestRef.current.nonce !== nonce) return;
+        nextState = appendPlazaPage(nextState, res);
+        if (nextState.items.length > current.items.length) break;
+        if (!nextState.hasMore) break;
+        if (nextState.sessionId === current.sessionId && nextState.nextOffset === current.nextOffset) {
+          // 服务端没有推进游标且没有新增内容时停止，避免死循环
+          break;
+        }
+        extra += 1;
+      } while (extra < PLAZA_FILTER_AUTO_FETCH_LIMIT);
       if (requestRef.current.nonce !== nonce) return;
-      setState((prev) => (prev ? appendPlazaPage(prev, res) : prev));
+      if (nextState.items.length > current.items.length) {
+        stateRef.current = nextState;
+        setState(nextState);
+        writePlazaFeedCache(
+          nextState,
+          readPlazaScrollTop(plazaScrollContainer(pageRef.current)),
+        );
+      } else if (
+        nextState.hasMore !== current.hasMore ||
+        nextState.nextOffset !== current.nextOffset ||
+        nextState.sessionId !== current.sessionId
+      ) {
+        // 空页/重复页只更新当前界面，不写缓存，避免把空结果带回下次进入
+        stateRef.current = nextState;
+        setState(nextState);
+      }
     } catch (err) {
       if (requestRef.current.nonce === nonce) {
         setMoreError(errorText(err, '加载更多失败'));
@@ -125,7 +252,14 @@ export default function Plaza() {
 
   const openPost = (id: string) => {
     if (!id) return;
-    nav(`/plaza/post/${encodeURIComponent(id)}`);
+    const current = stateRef.current;
+    if (current) {
+      writePlazaFeedCache(
+        current,
+        readPlazaScrollTop(plazaScrollContainer(pageRef.current)),
+      );
+    }
+    nav(`/plaza/post/${encodeURIComponent(id)}`, { state: { fromPlaza: true } });
   };
 
   const renderFeedItem = (item: FeedItem, index: number) => {
@@ -230,11 +364,8 @@ export default function Plaza() {
     );
   };
 
-  const banners = state ? state.items.filter((item) => item.type === 'banner') : [];
-  const feedItems = state ? state.items.filter((item) => item.type !== 'banner') : [];
-
   return (
-    <div className="mp-page pl-page">
+    <div className="mp-page pl-page" ref={pageRef}>
       <div className="mp-page-head">
         <div>
           <h1 className="mp-title">广场</h1>
@@ -264,29 +395,8 @@ export default function Plaza() {
         </div>
       ) : state ? (
         <>
-          {banners.length > 0 && (
-            <div className="pl-banners" aria-label="广场活动">
-              {banners.map((item, index) => (
-                <article className="pl-banner-card" key={`${feedItemKey(item)}:${index}`}>
-                  <div className="pl-banner-media">
-                    <SafeImage
-                      src={item.cover}
-                      alt={item.title || '广场活动'}
-                      className="pl-banner-img"
-                      fallback={<span className="pl-banner-fallback">{item.title || '广场活动'}</span>}
-                    />
-                  </div>
-                  <div className="pl-banner-info">
-                    <span className="pl-banner-kicker">活动</span>
-                    <strong className="pl-banner-title">{item.title || item.text || '广场活动'}</strong>
-                    <span className="pl-banner-cta">立即参与 <RightOutlined /></span>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
           <div className="pl-feed">
-            {feedItems.map((item, index) => renderFeedItem(item, index))}
+            {state.items.map((item, index) => renderFeedItem(item, index))}
           </div>
           <div className="mp-list-footer">
             {moreError && <ErrorRetry compact message={moreError} onRetry={() => void loadMore(true)} />}

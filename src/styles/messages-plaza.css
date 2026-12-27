@@ -1131,107 +1131,6 @@ button.mp-summary-card:hover {
   gap: 3px;
 }
 
-/* 活动 banner 卡 */
-.pl-banners {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.pl-banner-card {
-  position: relative;
-  min-height: 124px;
-  border-radius: 14px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  background: var(--bg-card);
-  display: flex;
-  align-items: stretch;
-}
-
-.pl-banner-media {
-  position: absolute;
-  inset: 0;
-}
-
-.pl-banner-img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.pl-banner-fallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  padding: 16px;
-  box-sizing: border-box;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 72%, #000), color-mix(in srgb, var(--accent) 46%, #000));
-  color: #fff;
-  font-size: 15px;
-  font-weight: 700;
-  text-align: center;
-}
-
-.pl-banner-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, rgba(0, 0, 0, 0.58), rgba(0, 0, 0, 0.08));
-  pointer-events: none;
-}
-
-.pl-banner-info {
-  position: relative;
-  z-index: 1;
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 14px;
-  color: #fff;
-}
-
-.pl-banner-kicker {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-}
-
-.pl-banner-title {
-  max-width: 100%;
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.4;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  word-break: break-word;
-}
-
-.pl-banner-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
 /* 话题 / 书单卡片 */
 .pl-group-card {
   padding: 0;
@@ -1815,10 +1714,6 @@ button.mp-summary-card:hover {
 @media (max-width: 720px) {
   .pl-feed {
     column-count: 1;
-  }
-
-  .pl-banners {
-    grid-template-columns: 1fr;
   }
 
   .pl-detail-card,
