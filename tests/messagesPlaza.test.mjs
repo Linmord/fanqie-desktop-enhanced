@@ -8,6 +8,7 @@ import {
   appendPlazaPage,
   canLoadMoreItems,
   canLoadMorePlaza,
+  cleanMediaUrl,
   errorText,
   feedItemKey,
   flattenPlazaItems,
@@ -29,11 +30,13 @@ import {
   normalizeImGroups,
   normalizeImMessage,
   normalizeImMessages,
+  normalizeImShare,
   normalizeMessageCenter,
   normalizeMessageItem,
   normalizeMessageList,
   normalizePlazaFeed,
   normalizePostDetail,
+  orderImMessages,
   plazaFeed,
   plazaFeedParams,
   plazaMore,
@@ -219,6 +222,88 @@ test('IM 归一化：群聊列表/消息字段缺失安全，未知类型归为 
   const page = normalizeImMessages({ messages: [null, {}, { id: 'i3', type: 'sticker', imageUrl: 'x' }], cursor: 'k', hasMore: false });
   assert.equal(page.messages.length, 1);
   assert.equal(page.messages[0].type, 'sticker');
+});
+
+test('群聊归类：原始 JSON 书卡消息归一化为 share，不把 JSON 当正文', () => {
+  const rawShareJson = '{"user_id":"u1","content":[{"tp":8,"item_info":{"abstract":"一段匿名简介","author":"作者甲","book_id":"b1","book_name":"测试书名","thumb_url":"https:\\/\\/example.test\\/cover.jpg"}}]}';
+  const message = normalizeImMessage({
+    id: 's1',
+    senderId: 'u1',
+    senderName: '',
+    senderAvatar: 'https:\\/\\/example.test\\/avatar.png',
+    type: 'unknown',
+    text: rawShareJson,
+    time: '1700',
+  });
+  assert.equal(message.type, 'share');
+  assert.equal(message.share.bookName, '测试书名');
+  assert.equal(message.share.title, '测试书名');
+  assert.equal(message.share.author, '作者甲');
+  assert.equal(message.share.abstract, '一段匿名简介');
+  assert.equal(message.share.bookId, 'b1');
+  assert.equal(message.share.coverUrl, 'https://example.test/cover.jpg');
+  assert.ok(message.text.includes('测试书名'));
+  assert.ok(!message.text.includes('{'));
+  assert.equal(message.senderAvatar, 'https://example.test/avatar.png');
+
+  // 后端结构化 share 字段（含字符串形式/空值容错）
+  const structured = normalizeImMessage({
+    id: 's2',
+    type: 'share',
+    text: '',
+    share: '{"book_name":"另一本","author":"作者乙","abstract":"简介二","thumb_url":"https:\\/\\/example.test\\/c2.jpg"}',
+    time: 1701,
+  });
+  assert.equal(structured.type, 'share');
+  assert.equal(structured.share.bookName, '另一本');
+  assert.ok(structured.text.includes('另一本'));
+  assert.equal(normalizeImShare(null), null);
+  assert.equal(normalizeImShare(''), null);
+  assert.equal(normalizeImShare('{broken'), null);
+  assert.ok(normalizeImShare({ book_name: '仅书名' }).bookName === '仅书名');
+
+  // 无类型但残留未知 JSON：不输出原始 JSON
+  const unknownJson = normalizeImMessage({ id: 'u1', text: '{"foo":"bar"}', time: 1702 });
+  assert.ok(!unknownJson.text.includes('{'));
+  assert.equal(unknownJson.type, 'unknown');
+  assert.ok(unknownJson.text.length > 0);
+});
+
+test('群聊归类：原始 JSON 图片消息归一化为 image，转义 URL 还原', () => {
+  const rawImageJson = '{"support_bot_tts":false,"user_id":"u2","_files":{"media":{"length":1234,"mime":"image\\/jpeg","remoteURL":"https:\\/\\/p3-imcloud-sign.byteimg.com\\/abc\\/img.jpg?x=1\\u0026y=2","preview_url":"https:\\/\\/example.test\\/p.jpg"}}}';
+  const message = normalizeImMessage({ id: 'i9', text: rawImageJson, time: 1703 });
+  assert.equal(message.type, 'image');
+  assert.equal(message.imageUrl, 'https://p3-imcloud-sign.byteimg.com/abc/img.jpg?x=1&y=2');
+  assert.ok(message.text.includes('图片'));
+  assert.ok(!message.text.includes('{'));
+
+  const direct = normalizeImMessage({
+    id: 'i10',
+    type: 'image',
+    imageUrl: 'https:\\/\\/example.test\\/a.jpg',
+    senderAvatar: '//example.test/u.png',
+    time: 1704,
+  });
+  assert.equal(direct.imageUrl, 'https://example.test/a.jpg');
+  assert.equal(direct.senderAvatar, 'https://example.test/u.png');
+  assert.equal(cleanMediaUrl('https:\\/\\/example.test\\/p?a=1\\u0026b=2'), 'https://example.test/p?a=1&b=2');
+  assert.equal(cleanMediaUrl('https://example.test/p?a=1&amp;b=2'), 'https://example.test/p?a=1&b=2');
+});
+
+test('群聊消息顺序：按时间升序稳定排序，同时间保持服务端顺序', () => {
+  const ordered = orderImMessages([
+    { id: 'b', time: 200 },
+    { id: 'a', time: 100 },
+    { id: 'c', time: 200 },
+    { id: 'd', time: 200 },
+  ]);
+  assert.deepEqual(ordered.map((item) => item.id), ['a', 'b', 'c', 'd']);
+  const sameTime = orderImMessages([
+    { id: 'x', time: 0 },
+    { id: 'y', time: 0 },
+    { id: 'z', time: 0 },
+  ]);
+  assert.deepEqual(sameTime.map((item) => item.id), ['x', 'y', 'z']);
 });
 
 test('广场归一化：只保留 4 种卡片类型，过滤非法书条目与未知 cell', () => {
@@ -610,6 +695,38 @@ test('imMediaView：图片/贴纸返回媒体标记与兜底文案，无 url 用
   );
 });
 
+test('imMediaView：残留原始 JSON 的兜底不输出 { 原文，能提取图片/分享', () => {
+  const rawShare = '{"user_id":"u1","content":[{"tp":8,"item_info":{"abstract":"简介","author":"作者","book_name":"书卡名","thumb_url":"https:\\/\\/example.test\\/c.jpg"}}]}';
+  const shareView = imMediaView({ type: 'text', text: rawShare, imageUrl: '' });
+  assert.equal(shareView.isMedia, false);
+  assert.ok(shareView.fallbackText.includes('书卡名'));
+  assert.ok(!shareView.fallbackText.includes('{'));
+  assert.ok(!shareView.fallbackText.includes('item_info'));
+
+  const rawImage = '{"user_id":"u2","_files":{"media":{"remoteURL":"https:\\/\\/example.test\\/img.jpg\\u0026x=1","preview_url":"https:\\/\\/example.test\\/p.jpg"}}}';
+  const imageView = imMediaView({ type: 'text', text: rawImage, imageUrl: '' });
+  assert.equal(imageView.isMedia, true);
+  assert.equal(imageView.imageSrc, 'https://example.test/img.jpg&x=1');
+  assert.ok(!imageView.fallbackText.includes('{'));
+
+  const failedJson = imMediaView({ type: 'text', text: '{"broken":', imageUrl: '' });
+  assert.equal(failedJson.isMedia, false);
+  assert.ok(failedJson.fallbackText.length > 0);
+  assert.ok(!failedJson.fallbackText.includes('{'));
+
+  const unknownJson = imMediaView({ type: 'unknown', text: '{"foo":1}', imageUrl: '' });
+  assert.ok(!unknownJson.fallbackText.includes('{'));
+
+  const shareWithStructured = imMediaView({
+    type: 'share',
+    text: '',
+    imageUrl: '',
+    share: { title: '书名', bookName: '书名', abstract: '', author: '作者', bookId: '', coverUrl: '', url: '' },
+  });
+  assert.equal(shareWithStructured.isMedia, false);
+  assert.ok(shareWithStructured.fallbackText.includes('书名'));
+});
+
 test('errorText：优先 Error.message 与字符串，空值回退默认文案', () => {
   assert.equal(errorText(new Error('群聊加载失败')), '群聊加载失败');
   assert.equal(errorText('  网络异常  '), '网络异常');
@@ -663,4 +780,14 @@ test('只读约束：页面不渲染发送框，不直接调用写操作', () =>
   assert.ok(groupChat.includes('当前仅支持浏览，暂不支持发送消息'));
   assert.ok(groupChat.includes('direction: 3'));
   assert.ok(groupChat.includes('direction: 1'));
+  assert.ok(groupChat.includes('scrollTop'));
+  assert.ok(groupChat.includes('scrollHeight'));
+  assert.ok(groupChat.includes('mp-chat-share-card'));
+  assert.ok(groupChat.includes('图片加载失败'));
+  assert.ok(groupChat.includes("message.senderName || '群成员'"));
+  const chatCss = readSource('src/styles/messages-plaza.css');
+  assert.ok(chatCss.includes('.mp-page.mp-chat-page'));
+  assert.ok(chatCss.includes('.mp-chat-list'));
+  assert.ok(chatCss.includes('overflow-y: auto'));
+  assert.ok(chatCss.includes('min-height: 0'));
 });

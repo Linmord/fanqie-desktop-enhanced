@@ -725,10 +725,37 @@ button.mp-summary-card:hover {
   line-height: 1.5;
 }
 
+.mp-page.mp-chat-page {
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+.mp-chat-page .mp-subheader,
+.mp-chat-page .mp-readonly-bar {
+  flex-shrink: 0;
+}
+
+.mp-chat-page > .loading,
+.mp-chat-page > .empty-state {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .mp-chat-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  padding: 2px 4px 12px 0;
 }
 
 .mp-chat-older {
@@ -818,6 +845,73 @@ button.mp-summary-card:hover {
 .mp-chat-media-fallback {
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+.mp-chat-bubble-share {
+  padding: 10px;
+  max-width: min(82%, 360px);
+}
+
+.mp-chat-share-card {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 190px;
+}
+
+.mp-chat-share-cover {
+  width: 64px;
+  height: 86px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--bg-card);
+}
+
+.mp-chat-share-cover-placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 22px;
+}
+
+.mp-chat-share-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mp-chat-share-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mp-chat-share-author {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mp-chat-share-abstract {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .mp-chat-system {

@@ -148,7 +148,17 @@ export interface ImGroupsResult {
   hasMore: boolean;
 }
 
-export type ImMessageType = 'text' | 'image' | 'sticker' | 'system' | 'unknown';
+export type ImMessageType = 'text' | 'image' | 'sticker' | 'share' | 'system' | 'unknown';
+
+export interface ImShare {
+  title: string;
+  abstract: string;
+  author: string;
+  bookName: string;
+  bookId: string;
+  coverUrl: string;
+  url: string;
+}
 
 export interface ImMessage {
   id: string;
@@ -159,6 +169,7 @@ export interface ImMessage {
   type: ImMessageType;
   imageUrl: string;
   time: number;
+  share?: ImShare;
 }
 
 export interface ImMessagesResult {
@@ -495,30 +506,269 @@ export function normalizeImGroups(raw: unknown): ImGroupsResult {
   };
 }
 
-const IM_MESSAGE_TYPES: ImMessageType[] = ['text', 'image', 'sticker', 'system', 'unknown'];
+const IM_MESSAGE_TYPES: ImMessageType[] = ['text', 'image', 'sticker', 'share', 'system', 'unknown'];
+
+/**
+ * 清理图片/头像/封面 URL：兼容后端/历史数据里残留的 JSON 转义
+ * （`https:\/\/...`、`\u0026`）与 HTML 实体，协议相对地址补成 https。
+ */
+export function cleanMediaUrl(value: unknown): string {
+  let text = toText(value).trim();
+  if (!text) return '';
+  if (
+    text.length >= 2
+    && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))
+  ) {
+    text = text.slice(1, -1).trim();
+  }
+  if (!text) return '';
+  // 反斜杠转义的 unicode（\u0026）与斜杠（\/）可能重复转义，循环清理
+  for (let i = 0; i < 3; i += 1) {
+    const next = text
+      .replace(/\\+u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+      .replace(/\\+\//g, '/')
+      .replace(/\\{2,}/g, '\\');
+    if (next === text) break;
+    text = next;
+  }
+  text = text
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x2f;|&#47;/gi, '/')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>');
+  text = text.trim();
+  if (text.startsWith('//')) text = `https:${text}`;
+  if (/^https?:\/\//i.test(text)) {
+    try {
+      // 校验合法性，顺便丢掉空白/换行等非法字符
+      const parsed = new URL(text);
+      return parsed.toString();
+    } catch {
+      return text;
+    }
+  }
+  return text;
+}
+
+function looksLikeRawJson(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.startsWith('{') || trimmed.startsWith('[');
+}
+
+interface RawJsonExtraction {
+  kind: 'share' | 'image' | 'unknown';
+  share?: ImShare;
+  imageUrl?: string;
+  text: string;
+}
+
+function pickText(src: Raw, keys: string[]): string {
+  for (const key of keys) {
+    const value = toText(src[key]).trim();
+    if (value) return value;
+  }
+  return '';
+}
+
+function shareFromInfo(raw: unknown): ImShare | null {
+  const src = asRecord(raw);
+  if (Object.keys(src).length === 0) return null;
+  const nested = asRecord(src.item_info ?? src.itemInfo ?? src.book ?? src.bookInfo);
+  const info = Object.keys(nested).length > 0 ? nested : src;
+  const bookName = pickText(info, ['bookName', 'book_name', 'name']);
+  const title = pickText(info, ['title']) || bookName;
+  const abstract = pickText(info, ['abstract', 'description', 'desc', 'summary', 'intro']);
+  const author = pickText(info, ['author', 'authorName', 'author_name']);
+  const bookId = pickText(info, ['bookId', 'book_id', 'id']);
+  const coverUrl = cleanMediaUrl(pickText(info, ['coverUrl', 'cover_url', 'thumb_url', 'thumbUrl', 'cover', 'thumb', 'imageUrl', 'image_url']));
+  const url = pickText(info, ['url', 'link', 'jump_url', 'jumpUrl', 'schema']);
+  if (!bookName && !title && !abstract && !author && !bookId && !coverUrl && !url) return null;
+  return {
+    title: title || bookName || '[分享消息]',
+    abstract,
+    author,
+    bookName: bookName || title,
+    bookId,
+    coverUrl,
+    url,
+  };
+}
+
+/** 容错解析 share 字段：支持对象、JSON 字符串、空值；字段缺失给空串 */
+export function normalizeImShare(raw: unknown): ImShare | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      return shareFromInfo(JSON.parse(trimmed));
+    } catch {
+      return null;
+    }
+  }
+  return shareFromInfo(raw);
+}
+
+function findShareInJson(value: unknown, depth = 0): ImShare | null {
+  if (depth > 5 || value === null || value === undefined) return null;
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = findShareInJson(entry, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  const src = asRecord(value);
+  if (Object.keys(src).length === 0) return null;
+  const directInfo = src.item_info ?? src.itemInfo;
+  if (directInfo && typeof directInfo === 'object') {
+    const share = shareFromInfo(directInfo);
+    if (share) return share;
+  }
+  if (Array.isArray(src.content)) {
+    const found = findShareInJson(src.content, depth + 1);
+    if (found) return found;
+  }
+  // 只有明确带有书籍/分享字段的对象才当作分享，避免把普通嵌套对象误判
+  const shareHintKeys = ['book_name', 'bookName', 'abstract', 'thumb_url', 'cover_url'];
+  if (shareHintKeys.some((key) => toText(src[key]).trim())) {
+    const share = shareFromInfo(src);
+    if (share) return share;
+  }
+  return null;
+}
+
+function isImageLikeUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url) || /^data:image\//i.test(url) || url.startsWith('/');
+}
+
+function findMediaInJson(value: unknown, depth = 0): string {
+  if (depth > 6 || value === null || value === undefined) return '';
+  if (typeof value === 'string') {
+    const cleaned = cleanMediaUrl(value);
+    return isImageLikeUrl(cleaned) ? cleaned : '';
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = findMediaInJson(entry, depth + 1);
+      if (found) return found;
+    }
+    return '';
+  }
+  const src = asRecord(value);
+  if (Object.keys(src).length === 0) return '';
+  const candidates = ['remoteURL', 'remote_url', 'remoteUrl', 'preview_url', 'previewUrl', 'imageUrl', 'image_url', 'url'];
+  for (const key of candidates) {
+    const rawValue = src[key];
+    if (typeof rawValue === 'string') {
+      const cleaned = cleanMediaUrl(rawValue);
+      if (isImageLikeUrl(cleaned)) return cleaned;
+    }
+  }
+  const files = asRecord(src._files ?? src.files);
+  for (const entry of Object.values(files)) {
+    const found = findMediaInJson(entry, depth + 1);
+    if (found) return found;
+  }
+  for (const key of ['content', 'media', 'image', 'images', 'file']) {
+    if (src[key] !== undefined) {
+      const found = findMediaInJson(src[key], depth + 1);
+      if (found) return found;
+    }
+  }
+  return '';
+}
+
+function shareSummary(share: ImShare): string {
+  const head = share.bookName || share.title || '分享内容';
+  return share.author ? `[分享] ${head} · ${share.author}` : `[分享] ${head}`;
+}
+
+function rawJsonFallbackText(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower.includes('_files') || lower.includes('remoteurl') || lower.includes('preview_url')) return '[图片]';
+  if (lower.includes('item_info') || lower.includes('book_name') || lower.includes('bookname')) return '[分享消息]';
+  return '[暂不支持的消息]';
+}
+
+function parseRawJsonText(text: string): RawJsonExtraction {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.trim());
+  } catch {
+    return { kind: 'unknown', text: rawJsonFallbackText(text) };
+  }
+  const share = findShareInJson(parsed);
+  if (share) return { kind: 'share', share, text: shareSummary(share) };
+  const imageUrl = findMediaInJson(parsed);
+  if (imageUrl) return { kind: 'image', imageUrl, text: '[图片]' };
+  return { kind: 'unknown', text: rawJsonFallbackText(text) };
+}
 
 export function normalizeImMessage(raw: unknown): ImMessage | null {
   const src = asRecord(raw);
   if (Object.keys(src).length === 0) return null;
   const rawType = toText(src.type) as ImMessageType;
-  const type = IM_MESSAGE_TYPES.includes(rawType) ? rawType : 'unknown';
-  return {
+  let type = IM_MESSAGE_TYPES.includes(rawType) ? rawType : 'unknown';
+  let text = toText(src.text);
+  let imageUrl = cleanMediaUrl(src.imageUrl) || cleanMediaUrl(src.image_url);
+  let share = normalizeImShare(src.share);
+
+  // 历史/残留的原始 JSON 正文：提取可读内容，绝不把 JSON 当正文
+  if (looksLikeRawJson(text)) {
+    const extracted = parseRawJsonText(text);
+    if (extracted.kind === 'share' && extracted.share) {
+      if (!share) share = extracted.share;
+      if (type !== 'system') type = 'share';
+      text = extracted.text;
+    } else if (extracted.kind === 'image' && extracted.imageUrl) {
+      if (!imageUrl) imageUrl = extracted.imageUrl;
+      if (type === 'text' || type === 'unknown') type = 'image';
+      text = imMessagePlaceholder(type) || extracted.text;
+    } else {
+      text = extracted.text || '[暂不支持的消息]';
+      if (type === 'text') type = 'unknown';
+    }
+  }
+
+  if (share && type !== 'system') {
+    type = 'share';
+    if (!text || looksLikeRawJson(text)) text = shareSummary(share);
+  } else if (type === 'share' && !share) {
+    if (!text || looksLikeRawJson(text)) text = '[分享消息]';
+  }
+
+  const message: ImMessage = {
     id: toText(src.id),
-    senderId: toText(src.senderId),
-    senderName: toText(src.senderName),
-    senderAvatar: toText(src.senderAvatar),
-    text: toText(src.text),
+    senderId: toText(src.senderId) || toText(src.sender_id),
+    senderName: toText(src.senderName) || toText(src.sender_name),
+    senderAvatar: cleanMediaUrl(src.senderAvatar) || cleanMediaUrl(src.sender_avatar),
+    text,
     type,
-    imageUrl: toText(src.imageUrl) || toText(src.image_url),
+    imageUrl,
     time: toCount(src.time),
   };
+  if (share) message.share = share;
+  return message;
+}
+
+/** 按时间升序稳定排序群聊消息（旧→新）；时间相同保持服务端顺序 */
+export function orderImMessages(messages: ImMessage[]): ImMessage[] {
+  return messages
+    .map((message, index) => ({ message, index }))
+    .sort((a, b) => (a.message.time - b.message.time) || (a.index - b.index))
+    .map((entry) => entry.message);
 }
 
 export function normalizeImMessages(raw: unknown): ImMessagesResult {
   const src = asRecord(raw);
-  const messages = toRawList(src.messages)
-    .map(normalizeImMessage)
-    .filter((message): message is ImMessage => !!message);
+  const messages = orderImMessages(
+    toRawList(src.messages)
+      .map(normalizeImMessage)
+      .filter((message): message is ImMessage => !!message),
+  );
   return {
     messages,
     cursor: toText(src.cursor),
@@ -701,17 +951,44 @@ export function imMessagePlaceholder(type: string): string {
 
 /** 群聊消息的展示方式：图片/贴纸返回 isMedia（无 url 时用占位符），文本返回正文 */
 export function imMediaView(
-  message: Pick<ImMessage, 'type' | 'text' | 'imageUrl'>,
+  message: Pick<ImMessage, 'type' | 'text' | 'imageUrl'> & { share?: ImShare | null },
 ): ImMediaView {
-  const isMedia = message.type === 'image' || message.type === 'sticker';
-  if (!isMedia) {
-    return { isMedia: false, imageSrc: '', fallbackText: String(message.text || '') };
+  const rawType = String(message.type || '');
+  const explicitMedia = rawType === 'image' || rawType === 'sticker';
+  const rawText = String(message.text ?? '');
+  let imageSrcValue = cleanMediaUrl(message.imageUrl);
+  let isMedia = explicitMedia;
+  let fallbackText = explicitMedia
+    ? imMessagePlaceholder(rawType)
+    : rawText;
+
+  if (looksLikeRawJson(rawText)) {
+    const extracted = parseRawJsonText(rawText);
+    if (extracted.kind === 'image' && extracted.imageUrl) {
+      if (!imageSrcValue) imageSrcValue = cleanMediaUrl(extracted.imageUrl);
+      isMedia = true;
+      fallbackText = rawType === 'sticker' ? '[表情]' : '[图片]';
+    } else if (extracted.kind === 'share' && extracted.share) {
+      fallbackText = isMedia
+        ? imMessagePlaceholder(rawType)
+        : (extracted.text || shareSummary(extracted.share));
+    } else {
+      fallbackText = isMedia ? imMessagePlaceholder(rawType) : (extracted.text || '[暂不支持的消息]');
+    }
+  } else if (!isMedia && (rawType === 'share' || message.share)) {
+    const summary = message.share ? shareSummary(message.share) : '';
+    fallbackText = rawText.trim() || summary || '[分享消息]';
+  } else if (!isMedia && rawType === 'unknown' && !rawText.trim()) {
+    fallbackText = '[暂不支持的消息]';
   }
-  const imageSrcValue = String(message.imageUrl || '').trim();
+
+  if (isMedia) {
+    fallbackText = fallbackText || imMessagePlaceholder(rawType) || '[图片]';
+  }
   return {
-    isMedia: true,
-    imageSrc: imageSrcValue,
-    fallbackText: imMessagePlaceholder(message.type),
+    isMedia,
+    imageSrc: isMedia ? imageSrcValue : '',
+    fallbackText,
   };
 }
 

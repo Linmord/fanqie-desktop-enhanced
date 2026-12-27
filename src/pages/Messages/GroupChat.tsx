@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { InfoCircleOutlined, MessageOutlined, ReloadOutlined } from '@ant-design/icons';
+import { BookOutlined, InfoCircleOutlined, MessageOutlined, ReloadOutlined } from '@ant-design/icons';
 import ErrorRetry from '@/components/ErrorRetry';
 import InlineLoading from '@/components/InlineLoading';
 import NameAvatar from '@/components/NameAvatar';
 import SubpageHeader from '@/components/SubpageHeader';
 import { imageSrc } from '@/utils/image';
 import {
+  cleanMediaUrl,
   errorText,
   formatRelativeTime,
   imGroups,
@@ -28,11 +29,24 @@ function safeDecode(value: string): string {
 
 function ChatMessageRow({ message }: { message: ImMessage }) {
   const [imageFailed, setImageFailed] = useState(false);
+  const [coverFailed, setCoverFailed] = useState(false);
   const view = imMediaView(message);
+  const share = message.share;
+  const isShare = message.type === 'share' || !!share;
+  const senderName = message.senderName || '群成员';
+  const senderAvatar = cleanMediaUrl(message.senderAvatar);
+  const imageUrl = view.imageSrc || cleanMediaUrl(message.imageUrl);
+  const shouldRenderImage = !isShare && (view.isMedia || !!imageUrl);
+  const shareCover = share ? cleanMediaUrl(share.coverUrl) : '';
+  const shareTitle = share ? (share.bookName || share.title || '分享内容') : '分享内容';
 
   useEffect(() => {
     setImageFailed(false);
-  }, [view.imageSrc]);
+  }, [imageUrl]);
+
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [shareCover]);
 
   if (message.type === 'system') {
     return (
@@ -45,29 +59,57 @@ function ChatMessageRow({ message }: { message: ImMessage }) {
 
   return (
     <div className="mp-chat-row">
-      <NameAvatar name={message.senderName} src={message.senderAvatar} size={36} />
+      <NameAvatar name={senderName} src={senderAvatar} size={36} />
       <div className="mp-chat-main">
         <div className="mp-chat-meta">
-          <span className="mp-chat-sender">{message.senderName || '群成员'}</span>
+          <span className="mp-chat-sender">{senderName}</span>
           <time>{formatRelativeTime(message.time)}</time>
         </div>
-        <div className="mp-chat-bubble">
-          {view.isMedia ? (
-            view.imageSrc && !imageFailed ? (
+        <div className={`mp-chat-bubble${isShare ? ' mp-chat-bubble-share' : ''}`}>
+          {isShare ? (
+            share ? (
+              <div className="mp-chat-share-card">
+                {shareCover && !coverFailed ? (
+                  <img
+                    className="mp-chat-share-cover"
+                    src={imageSrc(shareCover)}
+                    alt={shareTitle}
+                    loading="lazy"
+                    draggable={false}
+                    onError={() => setCoverFailed(true)}
+                  />
+                ) : (
+                  <span className="mp-chat-share-cover mp-chat-share-cover-placeholder" aria-hidden>
+                    <BookOutlined />
+                  </span>
+                )}
+                <div className="mp-chat-share-info">
+                  <span className="mp-chat-share-title">{shareTitle}</span>
+                  {share.author && <span className="mp-chat-share-author">{share.author}</span>}
+                  {share.abstract && <span className="mp-chat-share-abstract">{share.abstract}</span>}
+                </div>
+              </div>
+            ) : (
+              <span className="mp-chat-text">{view.fallbackText || '[分享消息]'}</span>
+            )
+          ) : shouldRenderImage ? (
+            imageUrl && !imageFailed ? (
               <img
                 className="mp-chat-image"
-                src={imageSrc(view.imageSrc)}
-                alt={view.fallbackText}
+                src={imageSrc(imageUrl)}
+                alt={view.fallbackText || '[图片]'}
                 loading="lazy"
                 draggable={false}
                 onError={() => setImageFailed(true)}
               />
             ) : (
-              <span className="mp-chat-media-fallback">{view.fallbackText}</span>
+              <span className="mp-chat-media-fallback">
+                {imageFailed ? '图片加载失败' : (view.fallbackText || '[图片]')}
+              </span>
             )
           ) : (
             <span className="mp-chat-text">
-              {message.text || (message.type === 'unknown' ? '[暂不支持的消息]' : '')}
+              {view.fallbackText || (message.type === 'unknown' ? '[暂不支持的消息]' : '')}
             </span>
           )}
         </div>
@@ -94,6 +136,9 @@ export default function MessageGroupChat() {
   const [olderError, setOlderError] = useState('');
   const [tick, setTick] = useState(0);
   const olderBusyRef = useRef(false);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const scrollModeRef = useRef<'bottom' | 'preserve' | null>(null);
+  const olderAnchorRef = useRef({ height: 0, top: 0 });
   const chatKey = `${conversationId}:${tick}`;
   const chatKeyRef = useRef(chatKey);
   chatKeyRef.current = chatKey;
@@ -140,6 +185,7 @@ export default function MessageGroupChat() {
     imMessages({ conversationId, direction: 3, limit: 20 })
       .then((res) => {
         if (!alive) return;
+        scrollModeRef.current = res.messages.length > 0 ? 'bottom' : null;
         setPage({
           items: res.messages,
           cursor: res.cursor,
@@ -173,6 +219,11 @@ export default function MessageGroupChat() {
         limit: 20,
       });
       if (chatKeyRef.current !== key) return;
+      const list = listRef.current;
+      if (list) {
+        olderAnchorRef.current = { height: list.scrollHeight, top: list.scrollTop };
+        scrollModeRef.current = 'preserve';
+      }
       setPage((prev) => (prev
         ? mergeOlderData(prev, {
           items: res.messages,
@@ -192,6 +243,18 @@ export default function MessageGroupChat() {
       }
     }
   };
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || !page || page.items.length === 0) return;
+    if (scrollModeRef.current === 'bottom') {
+      list.scrollTop = list.scrollHeight;
+      scrollModeRef.current = null;
+    } else if (scrollModeRef.current === 'preserve') {
+      list.scrollTop = olderAnchorRef.current.top + (list.scrollHeight - olderAnchorRef.current.height);
+      scrollModeRef.current = null;
+    }
+  }, [page]);
 
   const groupName = group?.name || '群聊';
   const subtitle = group && group.memberCount > 0
@@ -234,7 +297,7 @@ export default function MessageGroupChat() {
           <p>暂无聊天记录</p>
         </div>
       ) : page ? (
-        <div className="mp-chat-list">
+        <div className="mp-chat-list" ref={listRef}>
           <div className="mp-chat-older">
             {olderError && <ErrorRetry compact message={olderError} onRetry={() => void loadOlder(true)} />}
             {olderLoading && <InlineLoading text="正在加载更早消息…" inline />}
