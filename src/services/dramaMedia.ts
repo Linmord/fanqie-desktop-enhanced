@@ -2861,3 +2861,71 @@ export class DramaMediaController implements DramaMediaElement {
     }
   }
 }
+
+/** 进度条预览用的独立 MSE 流会话：不参与主播放器会话、不上传缓存。 */
+export interface DramaPreviewStreamOptions {
+  threadScale?: number;
+  onFatal?: (err: Error) => void;
+}
+
+export interface DramaPreviewStreamHandle {
+  start(): Promise<boolean>;
+  readonly duration: number;
+  bufferedStart(): number;
+  isTimeBuffered(seconds: number): boolean;
+  dispose(): void;
+}
+
+let previewStreamJobSeq = 0x50000000;
+
+export function openDramaPreviewStream(
+  video: HTMLVideoElement,
+  streamUrl: string,
+  startTime: number,
+  options: DramaPreviewStreamOptions = {},
+): DramaPreviewStreamHandle {
+  const raw = String(streamUrl || '').trim();
+  if (!raw) throw new Error('empty preview stream url');
+  const base = typeof window !== 'undefined' && window.location ? window.location.href : 'http://localhost/';
+  let url: URL;
+  try {
+    url = new URL(raw, base);
+  } catch {
+    throw new Error('invalid preview stream url');
+  }
+  const input = withDramaAuthToken(rawSourceUrl(url));
+  const start = Number.isFinite(startTime) && startTime > 0 ? startTime : 0;
+  let fatal = false;
+  const session = new MseStreamSession(
+    video,
+    input,
+    null,
+    ++previewStreamJobSeq,
+    start,
+    {
+      onProgress: () => {},
+      onFatal: (err) => {
+        fatal = true;
+        try {
+          options.onFatal?.(err);
+        } catch {
+          /* ignore */
+        }
+      },
+      onUpload: () => {},
+    },
+    options.threadScale ?? 0.35,
+  );
+  return {
+    start: async () => {
+      const ok = await session.start();
+      return ok && !fatal;
+    },
+    get duration() {
+      return session.duration;
+    },
+    bufferedStart: () => session.bufferedStart(),
+    isTimeBuffered: (seconds: number) => session.isTimeBuffered(seconds),
+    dispose: () => session.dispose(),
+  };
+}

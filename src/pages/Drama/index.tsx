@@ -110,6 +110,7 @@ import {
 import {
   DramaSeriesEngine,
   buildSeriesTimeline,
+  locateGlobalTime,
   planSeriesQualityFallback,
   type SeriesEngineState,
   type SeriesEpisode,
@@ -5266,6 +5267,21 @@ export default function Drama() {
                   if (!engine) return;
                   void engine.seekGlobal(sec).catch((err) => setSeriesError(humanizeError(err as Error, '全剧跳转失败')));
                 }}
+                seekPreviewResolve={(sec) => {
+                  const qualityLabel = playbackQuality || effectiveQuality || data.defaultResolution || '';
+                  if (seriesActiveRef.current) {
+                    const engine = seriesEngineRef.current;
+                    if (!engine) return null;
+                    const episodes = engine.episodes;
+                    const loc = locateGlobalTime({ episodes, totalDuration: engine.totalDuration }, sec);
+                    const episode = episodes[loc.episodeIndex];
+                    if (!episode) return null;
+                    return { videoId: episode.videoId, quality: qualityLabel, localTime: loc.localTime };
+                  }
+                  if (!data.videoId) return null;
+                  return { videoId: data.videoId, quality: qualityLabel, localTime: sec };
+                }}
+                seekPreviewOnline={online}
                 playMode={playMode}
                 onTogglePlayMode={handleTogglePlayMode}
                 onPlayingChange={setPlayingNow}
