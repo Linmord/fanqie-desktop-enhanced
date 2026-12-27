@@ -4,9 +4,12 @@ import test from 'node:test';
 import {
   DramaSeriesRetryableError,
   DramaSeriesTimeoutError,
+  SERIES_AUTO_RECOVER_BASE_DELAY_MS,
+  SERIES_AUTO_RECOVER_MAX_ATTEMPTS,
   SERIES_EMPTY_204_FALLBACK_REMAINING_SEC,
   SERIES_HIGH_WATER_SEC,
   SERIES_LOW_WATER_SEC,
+  SERIES_MAX_QUALITY_FALLBACKS,
   SERIES_MAX_WINDOW_RETRIES,
   SERIES_SEGMENT_WINDOW_SEC,
   TRANSCODE_FEEDER_HIGH_WATER_BYTES,
@@ -20,6 +23,7 @@ import {
   episodeStartOffset,
   findEpisodeIndex,
   findUnlockedEpisodeIndex,
+  isRecoverableSeriesFailure,
   isRetryableDramaHttpStatus,
   isRetryableSeriesError,
   isSeriesInternalSeek,
@@ -31,7 +35,10 @@ import {
   nextTranscodeFeederBackpressure,
   parseDramaSegmentHeaders,
   pickEpisodeTimelineDuration,
+  planSeriesFailureAutoRetry,
+  planSeriesQualityFallback,
   planSeriesSegmentRequest,
+  seriesAutoRecoverDelayMs,
   seriesRetryDelayMs,
   shouldRecoverSeriesProducer,
   syncSeriesPlaybackRate,
@@ -504,4 +511,122 @@ test('isSeriesInternalSeek 只把与引擎目标一致的 seeking 视为内部 s
   assert.equal(isSeriesInternalSeek(12, undefined), false);
   assert.equal(isSeriesInternalSeek(10.43, 10.4, 0.05), true);
   assert.equal(isSeriesInternalSeek(10.5, 10.4, 0.05), false);
+});
+
+test('全剧 producer 失败自动恢复：可恢复错误分类与有限退避计划', () => {
+  assert.equal(SERIES_AUTO_RECOVER_MAX_ATTEMPTS, 2);
+  assert.equal(SERIES_AUTO_RECOVER_BASE_DELAY_MS, 1000);
+  assert.equal(seriesAutoRecoverDelayMs(0), 1000);
+  assert.equal(seriesAutoRecoverDelayMs(1), 2000);
+  assert.equal(seriesAutoRecoverDelayMs(-1), 1000);
+  assert.equal(seriesAutoRecoverDelayMs(Number.NaN), 1000);
+  // 502/5xx/429/超时/瞬时 403/视频错误可恢复；编码或 400 类错误不自动重试。
+  assert.equal(isRecoverableSeriesFailure(new DramaSeriesRetryableError('全剧初始化请求失败（HTTP 502）', 'init-http')), true);
+  assert.equal(isRecoverableSeriesFailure(new Error('全剧片段请求失败（HTTP 403）')), true);
+  assert.equal(isRecoverableSeriesFailure(new Error('全剧片段请求失败（HTTP 503）')), true);
+  assert.equal(isRecoverableSeriesFailure(new Error('全剧视频播放错误 video error 3')), true);
+  assert.equal(isRecoverableSeriesFailure(new Error('MediaSource 打开超时')), true);
+  assert.equal(isRecoverableSeriesFailure(new Error('全剧片段请求失败（HTTP 400）')), false);
+  assert.equal(isRecoverableSeriesFailure(new Error('fmp4 解析失败')), false);
+  assert.equal(isRecoverableSeriesFailure(null), false);
+  assert.deepEqual(
+    planSeriesFailureAutoRetry({ error: new Error('全剧片段请求失败（HTTP 502）'), attempt: 0 }),
+    { action: 'retry', attempt: 1, delayMs: 1000 },
+  );
+  assert.deepEqual(
+    planSeriesFailureAutoRetry({ error: new Error('全剧片段请求失败（HTTP 502）'), attempt: 1 }),
+    { action: 'retry', attempt: 2, delayMs: 2000 },
+  );
+  assert.deepEqual(
+    planSeriesFailureAutoRetry({ error: new Error('全剧片段请求失败（HTTP 502）'), attempt: 2 }),
+    { action: 'exhausted' },
+  );
+  assert.deepEqual(
+    planSeriesFailureAutoRetry({ error: new Error('全剧片段请求失败（HTTP 403）'), attempt: 0, maxAttempts: 0 }),
+    { action: 'exhausted' },
+  );
+  assert.deepEqual(
+    planSeriesFailureAutoRetry({ error: new Error('全剧片段请求失败（HTTP 400）'), attempt: 0 }),
+    { action: 'exhausted' },
+  );
+  assert.deepEqual(
+    planSeriesFailureAutoRetry({ error: new Error('全剧片段请求失败（HTTP 502）'), attempt: 0, disposed: true }),
+    { action: 'exhausted' },
+  );
+  assert.deepEqual(
+    planSeriesFailureAutoRetry({ error: new Error('全剧片段请求失败（HTTP 502）'), attempt: 0, unlockIndex: 2 }),
+    { action: 'exhausted' },
+  );
+});
+
+test('全剧自动恢复用尽后按档位降级，记录已尝试档并防止同档循环', () => {
+  assert.equal(SERIES_MAX_QUALITY_FALLBACKS, 2);
+  const resolutions = [
+    { label: '1080p', width: 1920, height: 1080, bitrate: 1200000, codec: 'bytevc2', default: false, url: '' },
+    { label: '720p', width: 1280, height: 720, bitrate: 400000, codec: 'bytevc2', default: true, url: '' },
+    { label: '540p', width: 962, height: 540, bitrate: 300000, codec: 'bytevc2', default: false, url: '' },
+    { label: '480p', width: 854, height: 480, bitrate: 250000, codec: 'bytevc2', default: false, url: '' },
+  ];
+  const first = planSeriesQualityFallback({ activeQuality: '1080p', resolutions, defaultResolution: '1080p' });
+  assert.deepEqual(first, {
+    failedQuality: '1080p',
+    attempted: ['1080p'],
+    fallbackQuality: '720p',
+    exhausted: false,
+  });
+  const second = planSeriesQualityFallback({
+    activeQuality: '720p',
+    resolutions,
+    attemptedQualities: first.attempted,
+    defaultResolution: '1080p',
+  });
+  assert.deepEqual(second, {
+    failedQuality: '720p',
+    attempted: ['1080p', '720p'],
+    fallbackQuality: '540p',
+    exhausted: false,
+  });
+  const third = planSeriesQualityFallback({
+    activeQuality: '540p',
+    resolutions,
+    attemptedQualities: second.attempted,
+    defaultResolution: '1080p',
+  });
+  assert.deepEqual(third, {
+    failedQuality: '540p',
+    attempted: ['1080p', '720p', '540p'],
+    fallbackQuality: '',
+    exhausted: true,
+  });
+  // 同一清晰度重复失败直接耗尽，不重建同一档位。
+  assert.deepEqual(
+    planSeriesQualityFallback({
+      activeQuality: '720p',
+      resolutions,
+      attemptedQualities: ['1080p', '720p'],
+    }),
+    { failedQuality: '720p', attempted: ['1080p', '720p'], fallbackQuality: '', exhausted: true },
+  );
+  // 已失败 2 档后（attempted.size > 2）不允许继续降第三档。
+  assert.equal(
+    planSeriesQualityFallback({
+      activeQuality: '720p',
+      resolutions,
+      attemptedQualities: ['1080p', '540p'],
+      maxFallbackAttempts: 1,
+    }).exhausted,
+    true,
+  );
+  assert.equal(
+    planSeriesQualityFallback({ activeQuality: '1080p', resolutions, maxFallbackAttempts: 0 }).exhausted,
+    true,
+  );
+  assert.equal(
+    planSeriesQualityFallback({ activeQuality: '1080p', resolutions: [] }).exhausted,
+    true,
+  );
+  assert.equal(
+    planSeriesQualityFallback({ activeQuality: '', resolutions }).exhausted,
+    true,
+  );
 });

@@ -77,12 +77,18 @@ import {
   shouldShowDramaPrewarmBadge,
 } from '@/services/dramaPrewarm';
 import {
+  DRAMA_MAX_FALLBACK_ATTEMPTS,
+  dramaAttemptedQualitiesForVideo,
+  dramaFallbackAttemptKey,
+  dramaMetadataSignature,
   dramaStreamUrl,
   dramaStreamVideoId,
   latchDramaStreamQuality,
+  pickDramaFallbackQuality,
   pickDramaPlaybackQuality,
   pickDramaQuality,
   resolveDramaDownloadQuality,
+  retryDramaFallbackAfterMetadata,
   withDramaAuthToken,
   type DramaStreamChoice,
 } from '@/services/dramaQuality';
@@ -104,6 +110,7 @@ import {
 import {
   DramaSeriesEngine,
   buildSeriesTimeline,
+  planSeriesQualityFallback,
   type SeriesEngineState,
   type SeriesEpisode,
 } from '@/services/dramaSeriesPlayer';
@@ -592,6 +599,13 @@ export default function Drama() {
   const seriesEngineSeriesRef = useRef('');
   /** 当前引擎实际在播的清晰度；与 UI 偏好分开跟踪，避免 PiP 中改画质后关窗误判无需重建。 */
   const seriesEngineQualityRef = useRef('');
+  /** 全剧自动恢复用尽后已尝试过的清晰度（按 seriesId 隔离），防止降档/重建循环。 */
+  const seriesFallbackAttemptsRef = useRef<Set<string>>(new Set());
+  const startSeriesModeRef = useRef<((opts?: {
+    startGlobal?: number;
+    quality?: string;
+    autoPlay?: boolean;
+  }) => void) | null>(null);
   /** 全剧原生 PiP 激活期间 PiP 上报的目标清晰度（主窗不提前重启隐藏引擎）。 */
   const pipSeriesQualityRef = useRef<string | null>(null);
   const seriesStateSnapshotRef = useRef<SeriesEngineState | null>(null);
@@ -707,7 +721,14 @@ export default function Drama() {
   // 记录 pendingSeekRef 是否来自 stopSeriesMode({ resumeEpisode: true }) 的续播目标；
   // startSeriesMode 清理旧 pendingSeek 时不能把这个续播目标误清掉。
   const resumeSeekPendingRef = useRef(false);
-  const qualityFallbackRef = useRef('');
+  // 分集模式自动回退：已尝试的 videoId+quality 集合与最近一次失败记录（用于元数据补回后重试）。
+  const fallbackAttemptsRef = useRef<Set<string>>(new Set());
+  const failedEpisodeRef = useRef<{
+    videoId: string;
+    activeQuality: string;
+    signature: string;
+    metadataRetried: boolean;
+  } | null>(null);
   const loadedStreamRef = useRef('');
   // 切集请求序号：后发请求生效，先发但晚回的 dramaPlay 结果直接丢弃。
   const playRequestSeqRef = useRef(0);
@@ -809,9 +830,8 @@ export default function Drama() {
     : [];
   const resolutions = data?.resolutions || [];
   const resolutionKey = resolutions.map((item) => item.label).join('\u0001');
+  const episodeMetadataSignature = dramaMetadataSignature(resolutions, data?.defaultResolution);
   const effectiveQuality = pickDramaPlaybackQuality(resolutions, quality);
-  const fallbackQuality = resolutions.find((item) => item.default)?.label || data?.defaultResolution || '';
-  const fallbackPlaybackQuality = pickDramaPlaybackQuality(resolutions, fallbackQuality) || fallbackQuality;
   const playbackQuality = latchDramaStreamQuality(
     streamChoice,
     data?.videoId || '',
@@ -2140,6 +2160,8 @@ export default function Drama() {
         setError('这一集要解锁才能看');
         return;
       }
+      fallbackAttemptsRef.current.clear();
+      failedEpisodeRef.current = null;
       const fromPip = pipSyncFromPipRef.current;
       if (fromPip) {
         pipSyncFromPipRef.current = false;
@@ -2250,6 +2272,9 @@ export default function Drama() {
     seriesEngineRef.current = null;
     seriesEngineSeriesRef.current = '';
     seriesEngineQualityRef.current = '';
+    seriesFallbackAttemptsRef.current.clear();
+    fallbackAttemptsRef.current.clear();
+    failedEpisodeRef.current = null;
     seriesActiveRef.current = false;
     seriesStateRef.current = null;
     seriesStateSnapshotRef.current = null;
@@ -2355,6 +2380,40 @@ export default function Drama() {
       setSeriesError('全剧模式初始化失败：播放器未就绪');
       return;
     }
+    const handleEngineFailure = (
+      targetEngine: DramaSeriesEngine,
+      error: unknown,
+      fallbackMessage: string,
+    ) => {
+      const latest = dataRef.current;
+      const activeQuality = seriesEngineQualityRef.current || quality;
+      const seriesKey = latest?.seriesId || targetSeries || 'series';
+      const attemptedQualities = dramaAttemptedQualitiesForVideo(seriesFallbackAttemptsRef.current, seriesKey);
+      const plan = planSeriesQualityFallback({
+        activeQuality,
+        resolutions: latest?.resolutions,
+        attemptedQualities,
+        defaultResolution: latest?.defaultResolution,
+      });
+      for (const failedQuality of plan.attempted) {
+        const key = dramaFallbackAttemptKey(seriesKey, failedQuality);
+        if (key) seriesFallbackAttemptsRef.current.add(key);
+      }
+      const currentState = seriesStateRef.current;
+      const liveTime = Number.isFinite(targetEngine.currentTime) && targetEngine.currentTime > 0
+        ? targetEngine.currentTime
+        : currentState?.globalTime ?? 0;
+      const wasPlaying = currentState ? currentState.playing : !video.paused && !video.ended;
+      if (plan.fallbackQuality) {
+        const restart = startSeriesModeRef.current;
+        if (restart) {
+          // 降档重建引擎：保留全剧全局位置与播放意图，不覆盖用户的清晰度偏好持久化值。
+          restart({ startGlobal: liveTime, quality: plan.fallbackQuality, autoPlay: wasPlaying });
+          return;
+        }
+      }
+      setSeriesError(humanizeError(error as Error, fallbackMessage));
+    };
     const engine: DramaSeriesEngine = new DramaSeriesEngine({
       video,
       episodes,
@@ -2403,7 +2462,7 @@ export default function Drama() {
       },
       onError: (error) => {
         if (seriesEngineRef.current !== engine) return;
-        setSeriesError(humanizeError(error, '全剧播放出错'));
+        handleEngineFailure(engine, error, '全剧播放出错');
       },
       onRecovered: () => {
         if (seriesEngineRef.current !== engine) return;
@@ -2415,9 +2474,10 @@ export default function Drama() {
     void engine.start().catch((error) => {
       if (seriesEngineRef.current !== engine) return;
       if (error && (error as { name?: string }).name === 'AbortError') return;
-      setSeriesError(humanizeError(error as Error, '全剧起播失败'));
+      handleEngineFailure(engine, error, '全剧起播失败');
     });
   }, [mediaController, playbackQuality, effectiveQuality, seriesId, online, persistWatchTarget]);
+  startSeriesModeRef.current = startSeriesMode;
 
   const handleTogglePlayMode = useCallback(() => {
     const next: DramaPlayMode = playMode === 'series' ? 'episode' : 'series';
@@ -3066,7 +3126,9 @@ export default function Drama() {
     const cur = videoRef.current;
     const curTime = cur?.getVideoElement?.()?.currentTime ?? cur?.currentTime ?? 0;
     if (cur && Number.isFinite(curTime) && pendingSeekRef.current == null) pendingSeekRef.current = curTime;
-    qualityFallbackRef.current = '';
+    fallbackAttemptsRef.current.clear();
+    failedEpisodeRef.current = null;
+    seriesFallbackAttemptsRef.current.clear();
     setVideoError('');
     setStreamChoice({
       videoId: data?.videoId || '',
@@ -3839,32 +3901,87 @@ export default function Drama() {
     if (v) persistWatch(v.currentTime, true);
   };
 
+  const applyEpisodeFallback = useCallback((videoId: string, nextQuality: string) => {
+    if (!videoId || !nextQuality) return;
+    if (dataRef.current?.videoId !== videoId) return;
+    failedEpisodeRef.current = null;
+    pendingSeekRef.current = mediaController.currentTime;
+    setUseBackup(false);
+    setVideoError('');
+    // 只在这集播放失败时降档；streamChoice 锁定当前集，不触发切集重拉元数据。
+    setStreamChoice({ videoId, quality: nextQuality });
+    setQuality(nextQuality);
+    setPreparing(true);
+  }, [mediaController]);
+
   const onMediaError = () => {
     if (!data) return;
     if (seriesActiveRef.current) return;
+    // 旧片源迟到的 error 事件不能干扰刚切到的新片源。
+    if (loadedStreamRef.current && loadedStreamRef.current !== videoSrc) return;
     if (!useBackup && data.backupUrl) {
       pendingSeekRef.current = mediaController.currentTime;
       setUseBackup(true);
       setPreparing(true);
       return;
     }
+    const videoId = data.videoId;
     const activeQuality = playbackQuality || effectiveQuality;
-    if (
-      activeQuality && fallbackPlaybackQuality &&
-      activeQuality.toLowerCase() !== fallbackPlaybackQuality.toLowerCase() &&
-      qualityFallbackRef.current !== data.videoId
-    ) {
-      qualityFallbackRef.current = data.videoId;
-      pendingSeekRef.current = mediaController.currentTime;
-      // 只在这集播放失败时降档，不覆盖用户的清晰度偏好。
-      setStreamChoice({ videoId: data.videoId, quality: fallbackPlaybackQuality });
-      setQuality(fallbackQuality);
-      setPreparing(true);
+    const failedKey = dramaFallbackAttemptKey(videoId, activeQuality);
+    if (!failedKey) {
+      setPreparing(false);
+      setVideoError('这一集播放失败，请稍后重试或切换清晰度');
       return;
     }
+    const attempts = fallbackAttemptsRef.current;
+    if (attempts.has(failedKey)) {
+      setPreparing(false);
+      setVideoError('这一集播放失败，请稍后重试或切换清晰度');
+      return;
+    }
+    attempts.add(failedKey);
+    const tried = dramaAttemptedQualitiesForVideo(attempts, videoId);
+    const fallback = tried.length <= DRAMA_MAX_FALLBACK_ATTEMPTS
+      ? pickDramaFallbackQuality(resolutions, activeQuality, {
+        attempted: tried,
+        defaultResolution: data.defaultResolution,
+      })
+      : '';
+    if (fallback && fallback.toLowerCase() !== activeQuality.toLowerCase()) {
+      applyEpisodeFallback(videoId, fallback);
+      return;
+    }
+    // 记下本次失败时的元数据签名：若随后 dramaPlay 合并到新元数据（含新 default），
+    // 由下方 effect 自动重试一次可用回退档。
+    failedEpisodeRef.current = {
+      videoId,
+      activeQuality,
+      signature: dramaMetadataSignature(resolutions, data.defaultResolution),
+      metadataRetried: false,
+    };
     setPreparing(false);
     setVideoError('这一集播放失败，请稍后重试或切换清晰度');
   };
+
+  useEffect(() => {
+    if (!data || seriesActiveRef.current) return;
+    const failed = failedEpisodeRef.current;
+    if (!failed) return;
+    const currentSignature = dramaMetadataSignature(data.resolutions, data.defaultResolution);
+    if (currentSignature === failed.signature) return;
+    const candidate = retryDramaFallbackAfterMetadata({
+      failedVideoId: failed.videoId,
+      currentVideoId: data.videoId,
+      activeQuality: failed.activeQuality,
+      attempted: fallbackAttemptsRef.current,
+      failedSignature: failed.signature,
+      resolutions: data.resolutions,
+      defaultResolution: data.defaultResolution,
+      metadataRetried: failed.metadataRetried,
+    });
+    failed.metadataRetried = true;
+    if (candidate) applyEpisodeFallback(failed.videoId, candidate);
+  }, [data, episodeMetadataSignature, applyEpisodeFallback]);
 
   useEffect(() => {
     mediaController.setHandlers({
@@ -5077,6 +5194,7 @@ export default function Drama() {
                         className="drama-series-unlock-btn primary"
                         onClick={() => {
                           setSeriesError('');
+                          seriesFallbackAttemptsRef.current.clear();
                           const engine = seriesEngineRef.current;
                           if (!engine) return;
                           engine.retryProducer();

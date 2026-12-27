@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  DRAMA_MAX_FALLBACK_ATTEMPTS,
+  dramaAttemptedQualitiesForVideo,
+  dramaFallbackAttemptKey,
+  dramaMetadataSignature,
   dramaNeedsH264ForCodec,
   dramaPlaybackFormatLabel,
   dramaStreamUrl,
@@ -10,10 +14,12 @@ import {
   isDramaHEVCCodec,
   isDramaVVCCodec,
   latchDramaStreamQuality,
+  pickDramaFallbackQuality,
   pickDramaPlaybackQuality,
   pickDramaQuality,
   resolutionHeight,
   resolveDramaDownloadQuality,
+  retryDramaFallbackAfterMetadata,
   withDramaAuthToken,
 } from '../src/services/dramaQuality.ts';
 import {
@@ -185,4 +191,171 @@ test('离线下载按片源编码决定是否立即转 H.264', () => {
   assert.equal(dramaNeedsH264ForCodec('hevc', true), false);
   assert.equal(dramaNeedsH264ForCodec('h264', false), false);
   assert.equal(dramaNeedsH264ForCodec('', false), false);
+});
+
+test('分集失败自动回退：优先真实 default 档，不被冲突的 defaultResolution 带偏', () => {
+  assert.equal(DRAMA_MAX_FALLBACK_ATTEMPTS, 2);
+  // 后端把 1280x720 标成 1080p 时 defaultResolution 可能还是 1080p，但真实 default 在 720p。
+  const conflict = list.map((item) => ({ ...item, height: item.label === '1080p' ? 720 : item.height }));
+  assert.equal(
+    pickDramaFallbackQuality(conflict, '1080p', { defaultResolution: '1080p' }),
+    '720p',
+  );
+  // 当前档本身带 default 也不能选回自己，应继续选真实较低档。
+  const defaultActive = list.map((item) => ({ ...item, default: item.label === '1080p' }));
+  assert.equal(pickDramaFallbackQuality(defaultActive, '1080p'), '720p');
+  // 不是默认档的中间档优先选「下一次档」；没有 default 标记时按 height 降一档。
+  const plain = list.map((item) => ({ ...item, default: false }));
+  assert.equal(pickDramaFallbackQuality(plain, '1080p'), '720p');
+  assert.equal(pickDramaFallbackQuality(plain, '720p'), '540p');
+  // 默认档在较低档位时优先默认档（跳过 720 选 480）。
+  const lowDefault = list.map((item) => ({ ...item, default: item.label === '480p' }));
+  assert.equal(pickDramaFallbackQuality(lowDefault, '1080p'), '480p');
+  // 标签大小写不敏感且不会返回与当前档同名的档。
+  assert.equal(pickDramaFallbackQuality(list, '1080P'), '720p');
+  assert.equal(pickDramaFallbackQuality(plain, '360p'), '');
+  assert.equal(pickDramaFallbackQuality([], '1080p'), '');
+  // 无法解析当前档高度时只信任 default 档。
+  assert.equal(pickDramaFallbackQuality(list, '原始'), '720p');
+  assert.equal(pickDramaFallbackQuality(plain, '原始'), '');
+});
+
+test('分集失败自动回退：attempted 集合防循环，同高度可按更低码率回退', () => {
+  const plain = list.map((item) => ({ ...item, default: false }));
+  assert.equal(pickDramaFallbackQuality(plain, '1080p', { attempted: ['1080p'] }), '720p');
+  assert.equal(
+    pickDramaFallbackQuality(plain, '1080p', { attempted: ['1080p', '720p'] }),
+    '540p',
+  );
+  assert.equal(
+    pickDramaFallbackQuality(plain, '1080p', {
+      attempted: ['1080p', '720p', '540p', '480p', '360p'],
+    }),
+    '',
+  );
+  const sameHeight = [
+    { label: '720p-high', width: 1280, height: 720, bitrate: 900000, codec: 'h264', default: false, url: '' },
+    { label: '720p-low', width: 1280, height: 720, bitrate: 400000, codec: 'h264', default: false, url: '' },
+    { label: '1080p', width: 1920, height: 1080, bitrate: 1200000, codec: 'h264', default: false, url: '' },
+  ];
+  assert.equal(pickDramaFallbackQuality(sameHeight, '720p-high'), '720p-low');
+  assert.equal(pickDramaFallbackQuality(sameHeight, '720p-high', { attempted: ['720p-low'] }), '');
+});
+
+test('分集回退尝试键与已尝试档位按集隔离', () => {
+  assert.equal(dramaFallbackAttemptKey('vid-1', '720P'), 'vid-1\u0000720p');
+  assert.equal(dramaFallbackAttemptKey('', '720p'), '');
+  assert.equal(dramaFallbackAttemptKey('vid-1', '   '), '');
+  const keys = new Set([
+    dramaFallbackAttemptKey('vid-1', '1080p'),
+    dramaFallbackAttemptKey('vid-1', '720p'),
+    dramaFallbackAttemptKey('vid-10', '1080p'),
+    dramaFallbackAttemptKey('vid-1', '720P'),
+  ]);
+  assert.deepEqual(dramaAttemptedQualitiesForVideo(keys, 'vid-1'), ['1080p', '720p']);
+  assert.deepEqual(dramaAttemptedQualitiesForVideo(keys, 'vid-10'), ['1080p']);
+  assert.deepEqual(dramaAttemptedQualitiesForVideo(keys, 'vid-2'), []);
+  assert.deepEqual(dramaAttemptedQualitiesForVideo(keys, ''), []);
+});
+
+test('分集失败后元数据合并到新 default/档位列表时只自动重试一次可用回退档', () => {
+  const stale = [
+    { label: '1080p', width: 1920, height: 1080, bitrate: 1200000, codec: 'bytevc1', default: false, url: '' },
+  ];
+  const fresh = [
+    { label: '1080p', width: 1920, height: 1080, bitrate: 1200000, codec: 'bytevc1', default: false, url: '' },
+    { label: '720p', width: 1280, height: 720, bitrate: 400000, codec: 'bytevc1', default: true, url: '' },
+    { label: '540p', width: 962, height: 540, bitrate: 300000, codec: 'bytevc1', default: false, url: '' },
+  ];
+  const staleSig = dramaMetadataSignature(stale, '1080p');
+  const freshSig = dramaMetadataSignature(fresh, '1080p');
+  assert.notEqual(staleSig, freshSig);
+  assert.equal(
+    dramaMetadataSignature(fresh, '720p') !== freshSig,
+    true,
+    'defaultResolution 变化也必须改变签名',
+  );
+  const attempts = new Set([dramaFallbackAttemptKey('ep-139', '1080p')]);
+  assert.equal(
+    retryDramaFallbackAfterMetadata({
+      failedVideoId: 'ep-139',
+      currentVideoId: 'ep-139',
+      activeQuality: '1080p',
+      attempted: attempts,
+      failedSignature: staleSig,
+      resolutions: fresh,
+      defaultResolution: '1080p',
+    }),
+    '720p',
+  );
+  // 元数据没变 / 已重试过 / 换了集，都不能再触发。
+  assert.equal(
+    retryDramaFallbackAfterMetadata({
+      failedVideoId: 'ep-139',
+      currentVideoId: 'ep-139',
+      activeQuality: '1080p',
+      attempted: attempts,
+      failedSignature: staleSig,
+      resolutions: stale,
+      defaultResolution: '1080p',
+    }),
+    '',
+  );
+  assert.equal(
+    retryDramaFallbackAfterMetadata({
+      failedVideoId: 'ep-139',
+      currentVideoId: 'ep-139',
+      activeQuality: '1080p',
+      attempted: attempts,
+      failedSignature: staleSig,
+      resolutions: fresh,
+      defaultResolution: '1080p',
+      metadataRetried: true,
+    }),
+    '',
+  );
+  assert.equal(
+    retryDramaFallbackAfterMetadata({
+      failedVideoId: 'ep-139',
+      currentVideoId: 'ep-140',
+      activeQuality: '1080p',
+      attempted: attempts,
+      failedSignature: staleSig,
+      resolutions: fresh,
+      defaultResolution: '1080p',
+    }),
+    '',
+  );
+  // 已用完回退预算（超过 2 个已尝试档）后即使元数据更新也不再重试。
+  attempts.add(dramaFallbackAttemptKey('ep-139', '720p'));
+  attempts.add(dramaFallbackAttemptKey('ep-139', '540p'));
+  assert.equal(
+    retryDramaFallbackAfterMetadata({
+      failedVideoId: 'ep-139',
+      currentVideoId: 'ep-139',
+      activeQuality: '540p',
+      attempted: attempts,
+      failedSignature: staleSig,
+      resolutions: fresh,
+      defaultResolution: '1080p',
+    }),
+    '',
+  );
+  // 失败发生在 720p（第二次失败）时，合并到带 540p 的新元数据仍可重试一次。
+  const afterFirstFallback = new Set([
+    dramaFallbackAttemptKey('ep-139', '1080p'),
+    dramaFallbackAttemptKey('ep-139', '720p'),
+  ]);
+  assert.equal(
+    retryDramaFallbackAfterMetadata({
+      failedVideoId: 'ep-139',
+      currentVideoId: 'ep-139',
+      activeQuality: '720p',
+      attempted: afterFirstFallback,
+      failedSignature: staleSig,
+      resolutions: fresh,
+      defaultResolution: '1080p',
+    }),
+    '540p',
+  );
 });
