@@ -108,10 +108,303 @@ function nestedAuthor(src: Raw): Raw {
   return asRecord(nested);
 }
 
+// ---- 展示格式化 / 空值过滤 ----
+
+const ZERO_STAT_RE = /^0+(?:\.0+)?\s*(?:万|亿|人|次|热度|讨论|浏览|在读|阅读|读过)?$/i;
+
+export function communityForumPath(forumId: string): string {
+  return `/circle/${encodeURIComponent(String(forumId || '').trim())}`;
+}
+
+export function isZeroStatText(value: unknown): boolean {
+  const text = toText(value).trim();
+  return !text || ZERO_STAT_RE.test(text);
+}
+
+/** 统计数字缩写：1200 → 1200，31547 → 3.2万，120000000 → 1.2亿 */
+export function formatCommunityCount(value: unknown): string {
+  const n = toCount(value);
+  if (n < 10000) return String(n);
+  if (n < 100000000) {
+    const w = n / 10000;
+    const text = w >= 100 ? String(Math.round(w)) : String(Math.round(w * 10) / 10);
+    return `${text.replace(/\.0$/, '')}万`;
+  }
+  const y = n / 100000000;
+  const text = y >= 100 ? String(Math.round(y)) : String(Math.round(y * 10) / 10);
+  return `${text.replace(/\.0$/, '')}亿`;
+}
+
+export function normalizeBookStatus(value: unknown): string {
+  const text = toText(value).trim();
+  if (!text || text === '0') return '';
+  if (text === '1') return '连载中';
+  if (text === '2') return '已完结';
+  // 未确认含义的数字状态码宁可不展示，避免拼接出无意义数字
+  if (/^\d+$/.test(text)) return '';
+  return text;
+}
+
+export interface BookMetaParts {
+  scoreText: string;
+  category: string;
+  status: string;
+  readCountText: string;
+}
+
+function cleanBookMetaText(value: unknown): string {
+  const text = toText(value).trim();
+  if (isZeroStatText(text)) return '';
+  return text.replace(/\s*[·・]\s*0+(?:\.0+)?\s*$/, '').trim();
+}
+
+/** 推书书卡用：把评分 / 分类 / 状态 / 在读文案里的 0 值与空值过滤掉 */
+export function formatBookMeta(book: BookCard): BookMetaParts {
+  const score = Number.isFinite(book.score) ? book.score : 0;
+  return {
+    scoreText: score > 0 ? score.toFixed(1) : '',
+    category: cleanBookMetaText(book.category),
+    status: cleanBookMetaText(normalizeBookStatus(book.status)),
+    readCountText: cleanBookMetaText(book.readCountText),
+  };
+}
+
+export interface HotSearchStatsDisplay {
+  heatText: string;
+  discussText: string;
+  hasStats: boolean;
+}
+
+function cleanHeatText(value: unknown): string {
+  const text = toText(value).trim();
+  if (isZeroStatText(text)) return '';
+  if (/^0+(?:\.0+)?\s*(?:万|亿)?\s*热度$/.test(text)) return '';
+  return /热度/.test(text) ? text : `热度 ${text}`;
+}
+
+/** 热搜条目只展示非 0 的热度/讨论统计；上游缺失时二者都为空 */
+export function formatHotSearchStats(
+  item: Pick<HotSearchItem, 'heatValue' | 'discussCount'>,
+): HotSearchStatsDisplay {
+  const heatText = cleanHeatText(item.heatValue);
+  const discussText = item.discussCount > 0 ? `${formatCommunityCount(item.discussCount)} 讨论` : '';
+  return { heatText, discussText, hasStats: !!(heatText || discussText) };
+}
+
+// ---- 话题富文本：解析 + 白名单清洗 ----
+
+const ALLOWED_RICH_TAGS = new Set([
+  'div', 'span', 'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's',
+  'ul', 'ol', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+]);
+const DROP_WITH_CONTENT_TAGS = [
+  'script', 'style', 'iframe', 'object', 'embed', 'noscript', 'template',
+  'svg', 'math', 'form', 'textarea', 'select', 'button', 'canvas', 'audio', 'video',
+];
+
+function decodeBasicEntities(text: string): string {
+  return text
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&amp;/gi, '&');
+}
+
+function escapeHtmlText(text: string): string {
+  return decodeBasicEntities(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeHtmlAttr(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function safeRichImageUrl(value: unknown): string {
+  const url = toText(value).trim();
+  if (!url || /[\u0000-\u001f"'<>]/.test(url)) return '';
+  if (!/^https?:\/\//i.test(url) && !/^\/(?!\/)/.test(url)) return '';
+  return url;
+}
+
+function attrValue(attrs: string, name: string): string {
+  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+  const match = re.exec(attrs);
+  if (!match) return '';
+  return decodeBasicEntities(match[1] ?? match[2] ?? match[3] ?? '').trim();
+}
+
+function materialImageUrl(entry: unknown): string {
+  if (typeof entry === 'string') return safeRichImageUrl(entry);
+  const rec = asRecord(entry);
+  const data = asRecord(rec.data ?? rec.data_json ?? rec.dataJson ?? rec);
+  const candidates = [
+    pickAny(data, ['web_url', 'webUrl', 'origin_url', 'originUrl', 'url', 'image_url', 'imageUrl', 'src', 'thumb']),
+    pickAny(rec, ['web_url', 'webUrl', 'origin_url', 'originUrl', 'url', 'image_url', 'imageUrl', 'src']),
+  ];
+  for (const candidate of candidates) {
+    const url = safeRichImageUrl(candidate);
+    if (url) return url;
+  }
+  return '';
+}
+
+function renderRichImage(url: string, extraClass = ''): string {
+  const cls = extraClass ? `cm-rich-img ${extraClass}` : 'cm-rich-img';
+  return `<img class="${cls}" src="${escapeHtmlAttr(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`;
+}
+
+/**
+ * 白名单清洗话题富文本：
+ * - 删除 script/style/iframe 等危险标签及其内容；
+ * - 仅保留白名单排版标签且不保留任何属性（on* / style / javascript: 全部丢弃）；
+ * - <search_link> 转成高亮 span；<cc_material_N> 替换为 materials[N] 图片；
+ * - 其它未知标签只剥标签、保留安全文本。
+ */
+export function sanitizeTopicHtml(
+  html: unknown,
+  materialImages: string[] = [],
+): { html: string; usedMaterials: number[] } {
+  let input = toText(html);
+  if (!input.trim()) return { html: '', usedMaterials: [] };
+  input = input.replace(/<!--[\s\S]*?-->/g, '');
+  for (const tag of DROP_WITH_CONTENT_TAGS) {
+    input = input.replace(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, 'gi'), '');
+    input = input.replace(new RegExp(`<${tag}\\b[^>]*\\/?>`, 'gi'), '');
+    input = input.replace(new RegExp(`<\\/${tag}\\s*>`, 'gi'), '');
+  }
+
+  const used = new Set<number>();
+  const out: string[] = [];
+  const tagRe = /<\/?([a-zA-Z][a-zA-Z0-9_-]*)([^>]*)>/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(input))) {
+    out.push(escapeHtmlText(input.slice(last, match.index)));
+    const raw = match[0];
+    const tagName = match[1].toLowerCase();
+    const attrs = match[2] || '';
+    const closing = /^<\s*\//.test(raw);
+    const materialMatch = /^cc_material_(\d+)$/.exec(tagName);
+    if (materialMatch) {
+      if (!closing) {
+        const index = Number(materialMatch[1]);
+        const url = materialImages[index];
+        if (url) {
+          used.add(index);
+          out.push(renderRichImage(url));
+        }
+      }
+    } else if (tagName === 'search_link' || tagName === 'search-link') {
+      out.push(closing ? '</span>' : '<span class="cm-search-link">');
+    } else if (tagName === 'img') {
+      if (!closing) {
+        const url = safeRichImageUrl(attrValue(attrs, 'src'));
+        if (url) out.push(renderRichImage(url));
+      }
+    } else if (tagName === 'br') {
+      if (!closing) out.push('<br />');
+    } else if (ALLOWED_RICH_TAGS.has(tagName)) {
+      if (tagName === 'br') {
+        if (!closing) out.push('<br />');
+      } else {
+        out.push(closing ? `</${tagName}>` : `<${tagName}>`);
+      }
+    }
+    last = tagRe.lastIndex;
+  }
+  out.push(escapeHtmlText(input.slice(last)));
+
+  let result = out.join('');
+  const unused: string[] = [];
+  materialImages.forEach((url, index) => {
+    if (url && !used.has(index)) unused.push(renderRichImage(url, 'cm-rich-img-extra'));
+  });
+  if (unused.length > 0) {
+    result += `<div class="cm-rich-images">${unused.join('')}</div>`;
+  }
+  return { html: result, usedMaterials: [...used] };
+}
+
+/**
+ * 解析 topic.content（JSON 字符串 / 对象 / 纯 HTML / 纯文本），或优先使用后端 richContent。
+ * 空 skeleton + 空 materials、或无法识别的 JSON 不会回显原始 JSON。
+ */
+export function buildTopicRichContent(
+  content: unknown,
+  richContent?: unknown,
+): TopicRichContent {
+  const richSrc = asRecord(richContent);
+  const richHtml = pickText(richSrc, ['html', 'content']);
+  const richImages = toMediaList(pickAny(richSrc, ['images', 'imageList', 'image_list']))
+    .map((url) => safeRichImageUrl(url))
+    .filter(Boolean);
+  if (richHtml || richImages.length > 0) {
+    if (!richHtml) {
+      return {
+        html: `<div class="cm-rich-images">${richImages.map((url) => renderRichImage(url)).join('')}</div>`,
+        images: richImages,
+      };
+    }
+    const sanitized = sanitizeTopicHtml(richHtml, richImages);
+    return { html: sanitized.html, images: richImages };
+  }
+
+  let parsed: unknown = content;
+  if (typeof content === 'string') {
+    const text = content.trim();
+    if (!text) return { html: '', images: [] };
+    if (text.startsWith('{') || text.startsWith('[')) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        // 看起来是 JSON 但解析失败：不回显原始 JSON
+        return { html: '', images: [] };
+      }
+    } else if (/<[a-zA-Z][^>]*>/.test(text)) {
+      const sanitized = sanitizeTopicHtml(text);
+      return { html: sanitized.html, images: [] };
+    } else {
+      return { html: escapeHtmlText(text).replace(/\n/g, '<br />'), images: [] };
+    }
+  }
+  if (parsed === null || parsed === undefined) return { html: '', images: [] };
+  if (typeof parsed !== 'object') {
+    const text = toText(parsed);
+    return text.trim() ? { html: escapeHtmlText(text).replace(/\n/g, '<br />'), images: [] } : { html: '', images: [] };
+  }
+
+  const src = asRecord(parsed);
+  const materials = toRawList(pickAny(src, ['materials', 'material_list', 'materialList']));
+  const materialImages = materials.map(materialImageUrl);
+  const images = materialImages.filter(Boolean);
+  const skeleton = asRecord(pickAny(src, ['skeleton', 'skeletonData', 'skeleton_data']));
+  const skeletonHtml = pickText(skeleton, ['data', 'html']) || pickText(src, ['html']);
+  if (!skeletonHtml.trim()) {
+    if (images.length > 0) {
+      return {
+        html: `<div class="cm-rich-images">${images.map((url) => renderRichImage(url)).join('')}</div>`,
+        images,
+      };
+    }
+    return { html: '', images: [] };
+  }
+  const sanitized = sanitizeTopicHtml(skeletonHtml, materialImages);
+  return { html: sanitized.html, images };
+}
+
 // ---- 类型 ----
 
 export type CommunityTabKey = 'common' | 'topic' | 'talk' | 'creation';
-export type CommunityCardType = 'post' | 'booklist' | 'topic';
+export type CommunityCardType = 'post' | 'booklist' | 'topic' | 'forum';
 
 export interface CommunityTab {
   tab: CommunityTabKey;
@@ -173,11 +466,18 @@ export interface CommunityCard {
   url: string;
 }
 
+export interface CommunityHotSearchEntry {
+  title: string;
+  subtitle: string;
+  available?: boolean;
+}
+
 export interface CommunityFeedResult {
   tab: CommunityTabKey;
   tabType: string;
   tabs: CommunityTab[];
   hotTopics: HotTopic[];
+  hotSearch: CommunityHotSearchEntry;
   items: CommunityCard[];
   cursor: CommunityFeedCursor;
   hasMore: boolean;
@@ -231,10 +531,16 @@ export interface CommunityHighlightTag {
   totalCount: number;
 }
 
+export interface TopicRichContent {
+  html: string;
+  images: string[];
+}
+
 export interface CommunityTopic {
   id: string;
   title: string;
   content: string;
+  richContent: TopicRichContent;
   cover: string;
   commentCount: number;
   diggCount: number;
@@ -274,7 +580,18 @@ export interface HotSearchItem {
   heatValue: string;
   discussCount: number;
   isOfficial: boolean;
+  isHot: boolean;
+  label: string;
   schema: string;
+}
+
+export interface CommunitySearchResult {
+  query: string;
+  items: CommunityCard[];
+  hasMore: boolean;
+  nextOffset: number;
+  total: number;
+  message: string;
 }
 
 export interface CommunityHotSearchResult {
@@ -340,7 +657,7 @@ export function normalizeBookCard(raw: unknown): BookCard | null {
     ])),
     score: toNumber(pickAny(src, ['score', 'rank_score', 'rankScore']), 0),
     category: pickText(src, ['category', 'complete_category', 'completeCategory', 'categoryName']),
-    status: pickText(src, ['status', 'creation_status', 'creationStatus', 'tomato_book_status', 'tomatoBookStatus']),
+    status: normalizeBookStatus(pickAny(src, ['status', 'creation_status', 'creationStatus', 'tomato_book_status', 'tomatoBookStatus'])),
     readCountText: pickText(src, [
       'readCountText', 'readCountSubText', 'readCountShortSubText',
       'read_cnt_short_sub_text', 'read_cnt_sub_text', 'read_cnt_fallback_text', 'read_cnt_v2',
@@ -410,6 +727,9 @@ function normalizeCardType(value: unknown): CommunityCardType {
   if (text === 'topic' || text === 'hottopic' || text === 'hot_topic' || text === '642') {
     return 'topic';
   }
+  if (text === 'forum' || text === 'circle' || text === 'forumcard' || text === 'forum_card' || text === '645') {
+    return 'forum';
+  }
   return 'post';
 }
 
@@ -421,15 +741,22 @@ export function normalizeCommunityCard(raw: unknown): CommunityCard | null {
   const author = nestedAuthor(src);
   const id = pickText(src, [
     'id', 'postId', 'post_id', 'booklistId', 'booklist_id', 'bookGroupId', 'book_group_id',
-    'topicId', 'topic_id',
+    'topicId', 'topic_id', 'forumId', 'forum_id',
   ]);
-  const title = pickText(src, ['title', 'name', 'booklistName', 'booklist_name', 'topicTitle', 'topic_title']);
+  const forumTitle = pickText(src, ['forumTitle', 'forum_title', 'forumName', 'forum_name']);
+  const title = pickText(src, ['title', 'name', 'booklistName', 'booklist_name', 'topicTitle', 'topic_title'])
+    || (type === 'forum' ? forumTitle : '');
   const text = pickText(src, ['text', 'abstract', 'summary', 'content', 'desc', 'description']);
   const cover = cleanMediaUrl(pickAny(src, [
     'cover', 'coverUrl', 'cover_url', 'topicCover', 'topic_cover', 'image', 'thumb',
   ]));
-  if (!id && !title && !text && books.length === 0 && !cover) return null;
-  if (type === 'booklist' && !id && books.length === 0 && !title) return null;
+  const images = toMediaList(pickAny(src, ['images', 'imageList', 'image_list', 'pictures']));
+  // 最终防线：过滤只有 id / 计数的空壳卡片，不把空白占位渲染成卡片。
+  // post 至少要标题/正文/封面/图片/书卡之一；booklist / topic 还要求真实内容。
+  const hasContent = !!(title || text || cover || images.length > 0 || books.length > 0);
+  if (!id && !hasContent) return null;
+  if (!hasContent) return null;
+  if (type === 'booklist' && !title && !text && !cover && books.length === 0) return null;
   return {
     type,
     id,
@@ -439,15 +766,15 @@ export function normalizeCommunityCard(raw: unknown): CommunityCard | null {
     authorName: pickText(src, ['authorName', 'author_name']) || pickText(author, ['nickname', 'nickName', 'name', 'userName', 'user_name']),
     authorAvatar: cleanMediaUrl(pickText(src, ['authorAvatar', 'author_avatar']) || pickText(author, ['avatar', 'avatarUrl', 'avatar_url', 'thumb'])),
     cover,
-    images: toMediaList(pickAny(src, ['images', 'imageList', 'image_list', 'pictures'])),
+    images,
     replyCount: toCount(pickAny(src, ['replyCount', 'reply_count', 'commentCount', 'comment_count'])),
     diggCount: toCount(pickAny(src, ['diggCount', 'digg_count', 'likeCount', 'like_count'])),
     collectCount: toCount(pickAny(src, ['collectCount', 'collect_count', 'favoriteCount', 'favorite_count'])),
     time: toCount(pickAny(src, ['time', 'createTime', 'create_time', 'publishTime', 'publish_time'])),
     tags: normalizeTags(pickAny(src, ['tags', 'topicTags', 'topic_tags'])),
     books,
-    forumId: pickText(src, ['forumId', 'forum_id']),
-    forumTitle: pickText(src, ['forumTitle', 'forum_title', 'forumName', 'forum_name']),
+    forumId: pickText(src, ['forumId', 'forum_id']) || (type === 'forum' ? id : ''),
+    forumTitle,
     schema: pickText(src, ['schema']),
     url: pickText(src, ['url', 'cellUrl', 'cell_url', 'jumpUrl', 'jump_url']),
   };
@@ -532,7 +859,29 @@ export function sameFeedCursor(a: CommunityFeedCursor, b: CommunityFeedCursor): 
     && a.bookstoreId === b.bookstoreId;
 }
 
+export function normalizeHotSearchEntry(raw: unknown): CommunityHotSearchEntry {
+  const fallback: CommunityHotSearchEntry = { title: '社区热搜榜', subtitle: '看看书友都在搜什么' };
+  if (typeof raw === 'boolean') return { ...fallback, available: raw };
+  if (typeof raw === 'string' && raw.trim()) return { ...fallback, title: raw.trim() };
+  const src = asRecord(raw);
+  if (Object.keys(src).length === 0) return fallback;
+  const title = pickText(src, ['title', 'name']) || fallback.title;
+  const subtitle = pickText(src, ['subtitle', 'subTitle', 'sub_title', 'desc', 'description']) || fallback.subtitle;
+  const availableRaw = pickAny(src, ['available', 'enabled', 'show']);
+  return {
+    title,
+    subtitle,
+    ...(availableRaw !== undefined ? { available: toBool(availableRaw) } : {}),
+  };
+}
+
 export function normalizeCommunityFeed(raw: unknown, requestedTab: CommunityTabKey = 'common'): CommunityFeedResult {
+  const src0 = asRecord(raw);
+  const hotSearch = normalizeHotSearchEntry(pickAny(src0, ['hotSearch', 'hot_search', 'hotSearchEntry', 'hot_search_entry']));
+  return normalizeCommunityFeedCore(raw, requestedTab, hotSearch);
+}
+
+function normalizeCommunityFeedCore(raw: unknown, requestedTab: CommunityTabKey, hotSearch: CommunityHotSearchEntry): CommunityFeedResult {
   const src = asRecord(raw);
   const rawTabs = toRawList(src.tabs)
     .map(normalizeCommunityTab)
@@ -561,6 +910,7 @@ export function normalizeCommunityFeed(raw: unknown, requestedTab: CommunityTabK
     tabType,
     tabs: finalTabs,
     hotTopics,
+    hotSearch,
     items,
     cursor,
     hasMore: toBool(src.hasMore) && items.length > 0 && feedCursorHasSignal(cursor),
@@ -589,6 +939,7 @@ export function appendCommunityFeedPage(
     tabType: next.tabType || previous.tabType,
     tabs: next.tabs.length > 0 && next.tabs !== DEFAULT_COMMUNITY_TABS ? next.tabs : previous.tabs,
     hotTopics: next.hotTopics.length > 0 ? next.hotTopics : previous.hotTopics,
+    hotSearch: next.hotSearch || previous.hotSearch,
     items: [...previous.items, ...appended],
     cursor: feedCursorHasSignal(next.cursor) ? next.cursor : previous.cursor,
     hasMore:
@@ -665,10 +1016,12 @@ export function normalizeCommunityTopic(raw: unknown): CommunityTopic | null {
   const highlightTags = toRawList(pickAny(src, ['highlightTags', 'highlight_tags']))
     .map(normalizeHighlightTag)
     .filter((tag): tag is CommunityHighlightTag => !!tag);
+  const richContent = buildTopicRichContent(content, pickAny(src, ['richContent', 'rich_content']));
   return {
     id,
     title,
     content,
+    richContent,
     cover,
     commentCount: toCount(pickAny(src, ['commentCount', 'comment_count'])),
     diggCount: toCount(pickAny(src, ['diggCount', 'digg_count'])),
@@ -760,7 +1113,7 @@ export function normalizeCommunityTopicDetail(raw: unknown): CommunityTopicDetai
 export function normalizeHotSearchItem(raw: unknown): HotSearchItem | null {
   const src = asRecord(raw);
   if (Object.keys(src).length === 0) return null;
-  const title = pickText(src, ['title', 'keyword', 'word', 'name']);
+  const title = pickText(src, ['title', 'keyword', 'word', 'name', 'tag_title', 'tagTitle']);
   if (!title) return null;
   return {
     rank: toCount(pickAny(src, ['rank', 'index', 'position'])),
@@ -768,6 +1121,8 @@ export function normalizeHotSearchItem(raw: unknown): HotSearchItem | null {
     heatValue: toText(pickAny(src, ['heatValue', 'heat_value', 'heat', 'heatText', 'heat_text'])),
     discussCount: toCount(pickAny(src, ['discussCount', 'discuss_count', 'commentCount', 'comment_count'])),
     isOfficial: toBool(pickAny(src, ['isOfficial', 'is_official', 'official'])),
+    isHot: toBool(pickAny(src, ['isHot', 'is_hot', 'hot'])),
+    label: pickText(src, ['label', 'labelText', 'label_text', 'labelName', 'tag']),
     schema: pickText(src, ['schema', 'url', 'jumpUrl', 'jump_url']),
   };
 }
@@ -782,6 +1137,25 @@ export function normalizeCommunityHotSearch(raw: unknown): CommunityHotSearchRes
     items,
     updateDate: toText(pickAny(src, ['updateDate', 'update_date', 'date'])),
     message: toText(src.message),
+  };
+}
+
+export function normalizeCommunitySearch(raw: unknown, fallbackQuery = ''): CommunitySearchResult {
+  const src = asRecord(raw);
+  const items = toRawList(pickAny(src, ['items', 'data', 'list', 'results']))
+    .map(normalizeCommunityCard)
+    .filter((item): item is CommunityCard => !!item);
+  const query = pickText(src, ['query', 'keyword', 'q']) || toText(fallbackQuery).trim();
+  const nextOffsetRaw = pickAny(src, ['nextOffset', 'next_offset', 'offset']);
+  const nextOffset = nextOffsetRaw !== undefined ? toCount(nextOffsetRaw) : 0;
+  const total = toCount(pickAny(src, ['total', 'totalCount', 'total_count']));
+  return {
+    query,
+    items,
+    hasMore: toBool(pickAny(src, ['hasMore', 'has_more'])) && items.length > 0 && nextOffset > 0,
+    nextOffset,
+    total: total > 0 ? total : items.length,
+    message: pickText(src, ['message', 'msg', 'error', 'errorMessage', 'error_message']),
   };
 }
 
@@ -827,6 +1201,12 @@ export interface CommunitySearchCueParams {
   login?: boolean;
 }
 
+export interface CommunitySearchParams {
+  query: string;
+  offset?: number;
+  limit?: number;
+}
+
 export function communityFeedParams(input: CommunityFeedParams = {}): Record<string, unknown> {
   const params: Record<string, unknown> = { tab: normalizeTabKey(input.tab ?? 'common') };
   if (input.cursor) params.cursor = { ...input.cursor };
@@ -840,6 +1220,17 @@ export function communityPostDetailParams(input: CommunityPostDetailParams): Rec
 
 export function communityTopicDetailParams(input: CommunityTopicDetailParams): Record<string, unknown> {
   return { topicId: toText(input.topicId) };
+}
+
+export function communitySearchParams(input: CommunitySearchParams): Record<string, unknown> {
+  const params: Record<string, unknown> = { query: toText(input.query).trim() };
+  if (input.offset !== undefined && Number.isFinite(input.offset) && input.offset >= 0) {
+    params.offset = Math.floor(input.offset);
+  }
+  if (input.limit !== undefined && Number.isFinite(input.limit) && input.limit > 0) {
+    params.limit = Math.floor(input.limit);
+  }
+  return params;
 }
 
 export function communityTopicFeedParams(input: CommunityTopicFeedParams): Record<string, unknown> {
@@ -865,6 +1256,22 @@ export function communityTopicPath(topicId: string): string {
 }
 
 export const COMMUNITY_HOT_SEARCH_PATH = '/community/hot-search';
+export const COMMUNITY_SEARCH_PATH = '/community/search';
+
+export function communitySearchPath(query: string): string {
+  const text = toText(query).trim();
+  return text ? `${COMMUNITY_SEARCH_PATH}?q=${encodeURIComponent(text)}` : COMMUNITY_SEARCH_PATH;
+}
+
+/** 搜索空态文案：协议/方法未接入时给出友好说明，不直接把原始错误抛给用户 */
+export function communitySearchEmptyText(message: string): string {
+  const raw = toText(message).trim();
+  if (!raw) return '没找到相关内容';
+  if (/未知方法|unknown method|not found|not implemented|未实现|不支持/i.test(raw)) {
+    return '搜索服务暂未接入，请稍后再试';
+  }
+  return raw;
+}
 
 // ---- WS 调用（统一走 call()） ----
 
@@ -899,6 +1306,30 @@ export async function communityTopicFeed(
 ): Promise<CommunityTopicFeedResult> {
   const raw = await caller<unknown>('communityTopicFeed', communityTopicFeedParams(params));
   return normalizeCommunityTopicFeed(raw, params.tagId || '1');
+}
+
+export async function searchCommunity(
+  params: CommunitySearchParams,
+  caller: MessageCaller = call,
+): Promise<CommunitySearchResult> {
+  const query = toText(params.query).trim();
+  if (!query) {
+    return { query: '', items: [], hasMore: false, nextOffset: 0, total: 0, message: '' };
+  }
+  try {
+    const raw = await caller<unknown>('communitySearch', communitySearchParams({ ...params, query }));
+    return normalizeCommunitySearch(raw, query);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : toText(err);
+    return {
+      query,
+      items: [],
+      hasMore: false,
+      nextOffset: 0,
+      total: 0,
+      message: message || '搜索暂不可用',
+    };
+  }
 }
 
 export async function communityHotSearch(

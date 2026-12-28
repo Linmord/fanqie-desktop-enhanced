@@ -14,10 +14,14 @@ import {
   appendCommunityFeedPage,
   COMMUNITY_HOT_SEARCH_PATH,
   communityFeed,
+  communityForumPath,
   communityPostPath,
   communitySearchCue,
+  communitySearchPath,
   communityTopicPath,
   DEFAULT_COMMUNITY_TABS,
+  formatCommunityCount,
+  isZeroStatText,
   type CommunityCard,
   type CommunityFeedCursor,
   type CommunityFeedResult,
@@ -52,14 +56,8 @@ function restoreScrollTop(top: number): void {
   else if (typeof window !== 'undefined') window.scrollTo(0, next);
 }
 
-function isInternalPath(url: string): boolean {
-  return url.startsWith('/') && !url.startsWith('//');
-}
-
 function cardClickable(item: CommunityCard): boolean {
-  if (item.type === 'post') return !!item.id;
-  if (item.type === 'topic') return !!item.id;
-  return !!item.books[0]?.id || isInternalPath(item.url);
+  return !!item.id;
 }
 
 export default function CommunityPlaza() {
@@ -239,35 +237,40 @@ export default function CommunityPlaza() {
   const openCard = (item: CommunityCard) => {
     saveCurrentScroll();
     if (item.type === 'post') {
-      if (item.id) nav(communityPostPath(item.id));
+      if (item.id) nav(communityPostPath(item.id), { state: { fromCommunity: true } });
       return;
     }
-    if (item.type === 'topic') {
-      if (item.id) nav(communityTopicPath(item.id));
+    if (item.type === 'forum') {
+      const forumId = item.forumId || item.id;
+      if (forumId) nav(communityForumPath(forumId));
       return;
     }
-    const firstBook = item.books[0];
-    if (firstBook?.id) {
-      nav(`/book/${encodeURIComponent(firstBook.id)}`);
-      return;
-    }
-    if (isInternalPath(item.url)) nav(item.url);
+    // topic / booklist 卡：有效 id 统一进入话题详情
+    if (item.id) nav(communityTopicPath(item.id), { state: { fromCommunity: true } });
   };
 
-  const openHotTopic = (topicId: string) => {
-    if (!topicId) return;
+  const openHotTopic = (title: string) => {
+    const query = title.trim();
+    if (!query) return;
     saveCurrentScroll();
-    nav(communityTopicPath(topicId));
+    nav(communitySearchPath(query), { state: { fromCommunity: true } });
   };
 
   const submitSearch = (event: FormEvent) => {
     event.preventDefault();
-    toastInfo(keyword.trim() ? '搜索暂未接入，敬请期待' : '搜索暂未接入');
+    const query = keyword.trim();
+    if (!query) {
+      toastInfo('请输入搜索内容');
+      return;
+    }
+    saveCurrentScroll();
+    nav(communitySearchPath(query), { state: { fromCommunity: true } });
   };
 
   const placeholder = cues.length > 0 ? cues[cueIndex % cues.length] : '搜索社区内容';
   const hotTopics = tab === 'common' ? (feed?.hotTopics ?? []).slice(0, 5) : [];
   const showHotSearchEntry = tab === 'common';
+  const hotSearchEntry = feed?.hotSearch ?? { title: '社区热搜榜', subtitle: '看看书友都在搜什么' };
 
   return (
     <div className="mp-page pl-page cm-page" ref={pageRef}>
@@ -326,26 +329,30 @@ export default function CommunityPlaza() {
             </button>
           </header>
           <ol className="cm-hot-topic-list">
-            {hotTopics.map((topic, index) => (
-              <li key={`${topic.topicId}-${index}`}>
-                <button
-                  type="button"
-                  className="cm-hot-topic"
-                  disabled={!topic.topicId}
-                  onClick={() => openHotTopic(topic.topicId)}
-                >
-                  <span className={`cm-hot-rank${index < 3 ? ' top' : ''}`}>{index + 1}</span>
-                  <span className="cm-hot-topic-copy">
-                    <strong>{topic.title || '话题'}</strong>
-                    <span className="cm-hot-topic-meta">
-                      {topic.heatText || `${topic.commentCount} 讨论`}
-                      {topic.heatText && topic.commentCount > 0 ? ` · ${topic.commentCount} 讨论` : ''}
+            {hotTopics.map((topic, index) => {
+              const title = topic.title || topic.label || '';
+              const meta = [
+                !isZeroStatText(topic.heatText) ? topic.heatText : '',
+                topic.commentCount > 0 ? `${formatCommunityCount(topic.commentCount)} 讨论` : '',
+              ].filter(Boolean).join(' · ');
+              if (!title) return null;
+              return (
+                <li key={`${topic.topicId}-${index}`}>
+                  <button
+                    type="button"
+                    className="cm-hot-topic"
+                    onClick={() => openHotTopic(title)}
+                  >
+                    <span className={`cm-hot-rank${index < 3 ? ' top' : ''}`}>{index + 1}</span>
+                    <span className="cm-hot-topic-copy">
+                      <strong>{title}</strong>
+                      {meta && <span className="cm-hot-topic-meta">{meta}</span>}
                     </span>
-                  </span>
-                  {topic.label && <span className="cm-hot-label">{topic.label}</span>}
-                </button>
-              </li>
-            ))}
+                    {topic.label && topic.label !== title && <span className="cm-hot-label">{topic.label}</span>}
+                  </button>
+                </li>
+              );
+            })}
           </ol>
         </section>
       )}
@@ -357,8 +364,8 @@ export default function CommunityPlaza() {
           onClick={() => nav(COMMUNITY_HOT_SEARCH_PATH, { state: { fromCommunity: true } })}
         >
           <FireOutlined />
-          <span>社区热搜榜</span>
-          <span className="cm-hotsearch-entry-sub">看看书友都在搜什么</span>
+          <span className="cm-hotsearch-entry-title">{hotSearchEntry.title}</span>
+          <span className="cm-hotsearch-entry-sub">{hotSearchEntry.subtitle}</span>
           <RightOutlined className="cm-hotsearch-entry-arrow" />
         </button>
       )}

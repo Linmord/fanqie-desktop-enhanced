@@ -31,6 +31,7 @@ const Community = lazy(() => import('./pages/Community'));
 const CommunityPostDetail = lazy(() => import('./pages/Community/PostDetail'));
 const CommunityTopicDetail = lazy(() => import('./pages/Community/TopicDetail'));
 const CommunityHotSearch = lazy(() => import('./pages/Community/HotSearch'));
+const CommunitySearch = lazy(() => import('./pages/Community/CommunitySearch'));
 const Circles = lazy(() => import('./pages/Circles'));
 const Circle = lazy(() => import('./pages/Circles/Circle'));
 
@@ -138,6 +139,7 @@ export default function App() {
           <Route path="/community/post/:postId" element={<Page><CommunityPostDetail /></Page>} />
           <Route path="/community/topic/:topicId" element={<Page><CommunityTopicDetail /></Page>} />
           <Route path="/community/hot-search" element={<Page><CommunityHotSearch /></Page>} />
+          <Route path="/community/search" element={<Page><CommunitySearch /></Page>} />
           {/* 话题圈 / 圈子（只读浏览） */}
           <Route path="/circles" element={<Page><Circles /></Page>} />
           <Route path="/circle/:forumId" element={<Page><Circle /></Page>} />

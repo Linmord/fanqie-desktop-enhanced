@@ -7,14 +7,20 @@ import { fileURLToPath } from 'node:url';
 import {
   appendCommunityFeedPage,
   appendCommunityTopicFeedPage,
+  buildTopicRichContent,
   COMMUNITY_HOT_SEARCH_PATH,
+  COMMUNITY_SEARCH_PATH,
   communityFeed,
   communityFeedParams,
+  communityForumPath,
   communityHotSearch,
   communityPostDetail,
   communityPostDetailParams,
   communityPostPath,
   communitySearchCue,
+  communitySearchEmptyText,
+  communitySearchParams,
+  communitySearchPath,
   communityTopicDetail,
   communityTopicDetailParams,
   communityTopicFeed,
@@ -22,6 +28,9 @@ import {
   communityTopicPath,
   DEFAULT_COMMUNITY_TABS,
   DEFAULT_TOPIC_TAGS,
+  formatBookMeta,
+  formatCommunityCount,
+  formatHotSearchStats,
   normalizeBookCard,
   normalizeCommunityCard,
   normalizeCommunityFeed,
@@ -29,11 +38,14 @@ import {
   normalizeCommunityHotSearch,
   normalizeCommunityPost,
   normalizeCommunityPostDetail,
+  normalizeCommunitySearch,
   normalizeCommunitySearchCue,
   normalizeCommunityTopicDetail,
   normalizeCommunityTopicFeed,
   normalizeHotTopic,
   normalizeTabKey,
+  sanitizeTopicHtml,
+  searchCommunity,
 } from '../src/services/communityApi.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -260,16 +272,50 @@ test('normalizeCommunityCard：post / booklist / topic 三种类型与缺字段�
 
   // 完全空对象被过滤
   assert.equal(normalizeCommunityCard({}), null);
+  assert.equal(communityForumPath('f-1'), '/circle/f-1');
+  assert.equal(communitySearchPath('我的 话题'), `/community/search?q=${encodeURIComponent('我的 话题')}`);
+  assert.equal(communitySearchPath('  '), COMMUNITY_SEARCH_PATH);
   assert.equal(normalizeCommunityCard(null), null);
 
-  // 默认值：仅 id 的卡片不抛错
-  const minimal = normalizeCommunityCard({ type: 'post', id: 'p-min' });
-  assert.equal(minimal.title, '');
-  assert.equal(minimal.text, '');
-  assert.equal(minimal.cover, '');
-  assert.equal(minimal.images.length, 0);
-  assert.equal(minimal.authorName, '');
-  assert.equal(minimal.replyCount, 0);
+  // 空壳卡：只有 id / 作者 / 计数，没有任何真实内容 → 过滤掉，不渲染占位卡
+  assert.equal(normalizeCommunityCard({ type: 'post', id: 'p-min' }), null);
+  assert.equal(normalizeCommunityCard({ type: 'post', id: 'p-min', authorName: '有人' }), null);
+  assert.equal(normalizeCommunityCard({ type: 'booklist', id: 'bl-empty' }), null);
+  assert.equal(normalizeCommunityCard({ type: 'topic', id: 't-empty', replyCount: 10 }), null);
+
+  // 允许缺标题，但有真实图片/封面/书卡/正文的卡片保留
+  const imageOnly = normalizeCommunityCard({
+    type: 'post',
+    id: 'p-img',
+    images: ['https://img.example.test/only.jpg'],
+  });
+  assert.equal(imageOnly.title, '');
+  assert.equal(imageOnly.images.length, 1);
+  const textOnly = normalizeCommunityCard({ type: 'post', id: 'p-text', text: '只有正文' });
+  assert.equal(textOnly.title, '');
+  assert.equal(textOnly.text, '只有正文');
+  const coverOnly = normalizeCommunityCard({ type: 'topic', id: 't-cover', cover: 'https://img.example.test/t.jpg' });
+  assert.equal(coverOnly.type, 'topic');
+
+  // 默认值：图片卡其余字段仍安全降级
+  assert.equal(imageOnly.cover, '');
+  assert.equal(imageOnly.authorName, '');
+  assert.equal(imageOnly.replyCount, 0);
+
+  // 搜索返回的圈子卡 type=forum，保留 forumId/forumTitle
+  const forum = normalizeCommunityCard({
+    type: 'forum',
+    id: 'f-100',
+    forumId: 'f-100',
+    forumTitle: '圈子标题',
+    cover: 'https://img.example.test/forum.jpg',
+    authorName: '圈主',
+  });
+  assert.equal(forum.type, 'forum');
+  assert.equal(forum.id, 'f-100');
+  assert.equal(forum.forumId, 'f-100');
+  assert.equal(forum.title, '圈子标题');
+  assert.equal(forum.forumTitle, '圈子标题');
 });
 
 test('normalizeCommunityFeed：tabs 优先取后端，hotTopics / items / cursor 归一化，空 cursor 停止 hasMore', () => {
@@ -738,12 +784,14 @@ test('communityApi 调用方法名与参数正确，并归一化返回值', asyn
 
 // ---- 页面接线 ----
 
-test('路由与入口接线：/community 四个路由、侧栏与书架入口存在，旧 /plaza 未删除', () => {
+test('路由与入口接线：/community 五个路由、侧栏与书架入口存在，旧 /plaza 未删除', () => {
   const app = read('src/App.tsx');
   assert.match(app, /path="\/community"/);
   assert.match(app, /path="\/community\/post\/:postId"/);
   assert.match(app, /path="\/community\/topic\/:topicId"/);
   assert.match(app, /path="\/community\/hot-search"/);
+  assert.match(app, /path="\/community\/search"/);
+  assert.match(app, /pages\/Community\/CommunitySearch/);
   assert.match(app, /path="\/plaza"/);
   assert.match(app, /path="\/plaza\/post\/:postId"/);
 
@@ -761,4 +809,222 @@ test('路由与入口接线：/community 四个路由、侧栏与书架入口存
   assert.match(postPage, /当前仅支持浏览，不支持点赞\/评论\/发帖/);
   const indexPage = read('src/pages/Community/index.tsx');
   assert.match(indexPage, /搜索社区内容/);
+  assert.match(indexPage, /communitySearchPath\(query\)/);
+  assert.match(indexPage, /openHotTopic/);
+  assert.ok(!indexPage.includes('社区动态'), '不应再用假文案填空白卡片');
+
+  const card = read('src/components/CommunityCard.tsx');
+  assert.ok(!card.includes('社区动态'));
+  assert.ok(!card.includes('书单推荐'));
+  assert.match(card, /cm-card-forum/);
+
+  const searchPage = read('src/pages/Community/CommunitySearch.tsx');
+  assert.match(searchPage, /searchCommunity/);
+  assert.match(searchPage, /communityForumPath/);
+  assert.match(searchPage, /communityPostPath/);
+  assert.match(searchPage, /社区搜索/);
+
+  const topicPage = read('src/pages/Community/TopicDetail.tsx');
+  assert.match(topicPage, /richContent/);
+  assert.match(topicPage, /dangerouslySetInnerHTML/);
+  assert.match(topicPage, /communitySearchPath\(searchQuery\)/);
+  assert.match(topicPage, /暂无内容，去看看相关搜索/);
+  assert.ok(!topicPage.includes('pl-readonly-note'));
+
+  const postDetail = read('src/pages/Community/PostDetail.tsx');
+  assert.match(postDetail, /cm-gallery/);
+  assert.match(postDetail, /formatBookMeta/);
+  assert.ok(!postDetail.includes('pl-readonly-note'));
+
+  assert.match(hotPage, /formatHotSearchStats/);
+  assert.match(hotPage, /communitySearchPath/);
+  assert.match(hotPage, /榜单词来自番茄热搜/);
+  assert.ok(!hotPage.includes('pl-readonly-note'));
+  assert.ok(!hotPage.includes('cm-hotsearch-head'));
+});
+
+// ---- 重构新增：统计格式化、富文本清洗、搜索与热搜字段展示 ----
+
+test('统计/书卡元信息：3.2万格式化、0 值与数字状态码过滤', () => {
+  assert.equal(formatCommunityCount(31547), '3.2万');
+  assert.equal(formatCommunityCount(10000), '1万');
+  assert.equal(formatCommunityCount(120000000), '1.2亿');
+  assert.equal(formatCommunityCount(9999), '9999');
+  assert.equal(formatCommunityCount('abc'), '0');
+
+  const meta = formatBookMeta({
+    title: '罪名不朽',
+    score: 9,
+    category: '悬疑脑洞,穿越',
+    status: '1',
+    readCountText: '',
+  });
+  assert.equal(meta.scoreText, '9.0');
+  assert.equal(meta.category, '悬疑脑洞,穿越');
+  assert.equal(meta.status, '连载中');
+  assert.equal(meta.readCountText, '');
+
+  const zeroMeta = formatBookMeta({
+    title: '零值书',
+    score: 0,
+    category: '都市·0',
+    status: '0',
+    readCountText: '0',
+  });
+  assert.equal(zeroMeta.scoreText, '');
+  assert.equal(zeroMeta.category, '都市');
+  assert.equal(zeroMeta.status, '');
+  assert.equal(zeroMeta.readCountText, '');
+
+  assert.equal(formatBookMeta({ title: '完结书', score: 8.5, category: '', status: '2', readCountText: '3.4万在读' }).status, '已完结');
+  assert.equal(formatBookMeta({ title: '原样状态', status: '完结' }).status, '完结');
+
+  // 热搜统计：空/0 一律隐藏，不显示「0 讨论」「0 热度」
+  const emptyStats = formatHotSearchStats({ heatValue: '', discussCount: 0 });
+  assert.equal(emptyStats.hasStats, false);
+  assert.equal(emptyStats.heatText, '');
+  assert.equal(emptyStats.discussText, '');
+  assert.equal(formatHotSearchStats({ heatValue: '0', discussCount: 0 }).hasStats, false);
+  assert.equal(formatHotSearchStats({ heatValue: '0热度', discussCount: 0 }).hasStats, false);
+  const realStats = formatHotSearchStats({ heatValue: '12.3万', discussCount: 32 });
+  assert.equal(realStats.hasStats, true);
+  assert.equal(realStats.heatText, '热度 12.3万');
+  assert.equal(realStats.discussText, '32 讨论');
+});
+
+test('话题富文本：解析 skeleton/materials、search_link 高亮、cc_material 图片替换与 XSS 清洗', () => {
+  const content = JSON.stringify({
+    materials: [
+      { type: 'img', data: { web_url: 'https://img.example.test/m0.jpg' } },
+      { type: 'img', data: { web_url: 'javascript:alert(1)' } },
+    ],
+    skeleton: {
+      type: 'html',
+      data: '<div class="dragon-editor-non-mixed"><span data-type="rec-book">想看类似<search_link onclick="alert(1)">《书名》</search_link>的内容。</span><div><cc_material_0 data-type="img"></cc_material_0></div><script>alert(1)</script><iframe src="https://evil.example">frame</iframe><style>body{display:none}</style><img src="x" onerror="alert(2)"><a href="javascript:alert(3)">危险链接</a></div>',
+    },
+  });
+  const rich = buildTopicRichContent(content);
+  assert.match(rich.html, /cm-search-link/);
+  assert.match(rich.html, /《书名》/);
+  assert.match(rich.html, /class="cm-rich-img" src="https:\/\/img\.example\.test\/m0\.jpg"/);
+  assert.match(rich.html, /loading="lazy"/);
+  assert.match(rich.html, /referrerpolicy="no-referrer"/);
+  assert.equal(rich.images.length, 1);
+  assert.deepEqual(rich.images, ['https://img.example.test/m0.jpg']);
+  assert.doesNotMatch(rich.html, /<script|<iframe|<style|onerror|onclick|javascript:/i);
+  assert.doesNotMatch(rich.html, /cc_material|data-type|class="dragon/);
+  assert.ok(rich.html.includes('危险链接'));
+
+  // 直接清洗：属性全剥离、危险协议图片丢弃
+  const sanitized = sanitizeTopicHtml('<div onclick="x" style="color:red">安全</div><img src="data:image/png;base64,xx"><a href="javascript:alert(1)">文本</a>', []);
+  assert.equal(sanitized.html, '<div>安全</div>文本');
+
+  // 空 skeleton/materials 不显示占位 JSON；坏 JSON 不回显
+  assert.equal(buildTopicRichContent(JSON.stringify({ materials: [], skeleton: { data: '', type: 'html' } })).html, '');
+  assert.equal(buildTopicRichContent('{bad json').html, '');
+
+  // 只有 materials 没有 skeleton 时生成图片区
+  const imagesOnly = buildTopicRichContent(JSON.stringify({
+    materials: [{ data: { web_url: 'https://img.example.test/only.jpg' } }],
+    skeleton: { data: '' },
+  }));
+  assert.match(imagesOnly.html, /cm-rich-images/);
+  assert.deepEqual(imagesOnly.images, ['https://img.example.test/only.jpg']);
+
+  // 后端新增 richContent 优先，同样经过安全清洗
+  const fromBackend = buildTopicRichContent('ignored', {
+    html: '<p onclick="x">后端富文本<search_link>高亮</search_link></p>',
+    images: ['https://img.example.test/rich.jpg'],
+  });
+  assert.match(fromBackend.html, /后端富文本/);
+  assert.match(fromBackend.html, /cm-search-link/);
+  assert.match(fromBackend.html, /rich\.jpg/);
+  assert.doesNotMatch(fromBackend.html, /onclick/);
+});
+
+test('社区搜索：forum 卡归一化、参数与降级空结果', async () => {
+  assert.deepEqual(communitySearchParams({ query: '  我的年度故事  ', offset: 20, limit: 20 }), {
+    query: '我的年度故事',
+    offset: 20,
+    limit: 20,
+  });
+  assert.deepEqual(communitySearchParams({ query: '词' }), { query: '词' });
+
+  const normalized = normalizeCommunitySearch({
+    query: '我的年度故事',
+    items: [
+      { type: 'forum', id: 'f-1', forumId: 'f-1', forumTitle: '圈子一', title: '圈子一', cover: 'https://img.example.test/f.jpg', schema: 'sslocal://forum' },
+      { type: 'post', id: 'p-1', title: '帖子一', text: '内容' },
+      { type: 'booklist', id: 'stub' },
+      { type: 'forum', forumId: 'f-2', title: '只有 forumId 的圈子', cover: 'https://img.example.test/f2.jpg' },
+    ],
+    hasMore: true,
+    nextOffset: 20,
+    message: '',
+  }, 'fallback');
+  assert.equal(normalized.query, '我的年度故事');
+  assert.deepEqual(normalized.items.map((item) => item.type), ['forum', 'post', 'forum']);
+  assert.equal(normalized.items[0].forumId, 'f-1');
+  assert.equal(normalized.items[0].forumTitle, '圈子一');
+  assert.equal(normalized.items[2].forumId, 'f-2');
+  assert.equal(normalized.hasMore, true);
+  assert.equal(normalized.nextOffset, 20);
+  assert.equal(normalized.total, 3);
+
+  // hasMore=true 但 nextOffset 不前进/为空 → 停止加载更多
+  assert.equal(normalizeCommunitySearch({ items: [sampleCard()], hasMore: true, nextOffset: 0 }).hasMore, false);
+  // 降级 message 保留
+  const degraded = normalizeCommunitySearch({ query: '词', items: [], hasMore: false, nextOffset: 0, message: '社区搜索暂不可用' });
+  assert.equal(degraded.items.length, 0);
+  assert.equal(degraded.message, '社区搜索暂不可用');
+  assert.equal(communitySearchEmptyText('未知方法: communitySearch'), '搜索服务暂未接入，请稍后再试');
+  assert.equal(communitySearchEmptyText(''), '没找到相关内容');
+
+  const calls = [];
+  const caller = async (method, params) => {
+    calls.push([method, params]);
+    return {
+      query: params.query,
+      items: [{ type: 'forum', id: 'f-1', forumId: 'f-1', title: '圈子', cover: 'https://img.example.test/f.jpg' }],
+      hasMore: true,
+      nextOffset: 20,
+    };
+  };
+  const result = await searchCommunity({ query: '圈子', offset: 0, limit: 20 }, caller);
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].type, 'forum');
+  assert.deepEqual(calls[0], ['communitySearch', { query: '圈子', offset: 0, limit: 20 }]);
+
+  // 方法不存在/抛错：返回空 items + 友好 message，不向外抛错
+  const failingCaller = async () => { throw new Error('未知方法: communitySearch'); };
+  const failed = await searchCommunity({ query: '圈子' }, failingCaller);
+  assert.deepEqual(failed.items, []);
+  assert.equal(failed.hasMore, false);
+  assert.equal(communitySearchEmptyText(failed.message), '搜索服务暂未接入，请稍后再试');
+  assert.equal(communitySearchEmptyText('社区搜索暂不可用'), '社区搜索暂不可用');
+
+  // 空 query 不发请求
+  let called = false;
+  const noCall = async () => { called = true; return {}; };
+  const emptyQuery = await searchCommunity({ query: '   ' }, noCall);
+  assert.equal(emptyQuery.items.length, 0);
+  assert.equal(called, false);
+});
+
+test('热搜字段：isHot/label 归一化，空统计隐藏且不伪造', () => {
+  const hot = normalizeCommunityHotSearch({
+    available: true,
+    updateDate: '2026-12-28',
+    items: [
+      { rank: 1, title: '我的年度故事', heatValue: '', discussCount: 0, is_hot: 1, label: '热' },
+      { rank: 2, title: '真实统计', heatValue: '12.3万', discussCount: 32 },
+    ],
+  });
+  assert.equal(hot.items.length, 2);
+  assert.equal(hot.items[0].isHot, true);
+  assert.equal(hot.items[0].label, '热');
+  assert.equal(formatHotSearchStats(hot.items[0]).hasStats, false);
+  assert.equal(formatHotSearchStats(hot.items[1]).hasStats, true);
+  assert.equal(formatHotSearchStats(hot.items[1]).discussText, '32 讨论');
+  assert.equal(normalizeCommunityHotSearch({ available: false }).available, false);
 });

@@ -3,7 +3,6 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   CommentOutlined,
   FireOutlined,
-  InfoCircleOutlined,
   LikeOutlined,
   MessageOutlined,
   PictureOutlined,
@@ -19,6 +18,8 @@ import SubpageHeader from '@/components/SubpageHeader';
 import {
   communityPostDetail,
   communityTopicPath,
+  formatBookMeta,
+  formatCommunityCount,
   type CommunityPost,
 } from '@/services/communityApi';
 import {
@@ -26,7 +27,6 @@ import {
   formatRelativeTime,
   mergePagedData,
   postComments,
-  textCover,
   type PagedData,
   type PostComment,
 } from '@/services/messagesApi';
@@ -50,6 +50,101 @@ function postTypeLabel(postType: string): string {
   return text.slice(0, 8);
 }
 
+/** 受约束的帖子图集：单图限高 contain；2 图两列；3+ 三列网格；最多 9 张，可点开放大 */
+function ImageGallery({ images }: { images: string[] }) {
+  const [preview, setPreview] = useState<number | null>(null);
+  const shown = images.slice(0, 9);
+  const total = images.length;
+
+  useEffect(() => {
+    if (preview === null) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPreview(null);
+      if (event.key === 'ArrowLeft') setPreview((index) => (index === null ? index : (index - 1 + total) % total));
+      if (event.key === 'ArrowRight') setPreview((index) => (index === null ? index : (index + 1) % total));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [preview, total]);
+
+  if (shown.length === 0) return null;
+  const countClass = shown.length === 1 ? 'single' : shown.length === 2 ? 'double' : 'grid';
+  return (
+    <>
+      <div className={`cm-gallery cm-gallery-${countClass}`} role="group" aria-label={`帖子图片，共 ${total} 张`}>
+        {shown.map((url, index) => (
+          <button
+            type="button"
+            className="cm-gallery-cell"
+            key={`${url}-${index}`}
+            onClick={() => setPreview(index)}
+            aria-label={`查看第 ${index + 1} 张图片`}
+          >
+            <SafeImage
+              src={url}
+              alt=""
+              fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
+            />
+            {index === 8 && total > 9 && <span className="cm-gallery-more">+{total - 9}</span>}
+          </button>
+        ))}
+      </div>
+      {preview !== null && (
+        <div
+          className="cm-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="图片预览"
+          onClick={() => setPreview(null)}
+        >
+          <button
+            type="button"
+            className="cm-lightbox-close"
+            onClick={() => setPreview(null)}
+            aria-label="关闭图片预览"
+          >
+            ×
+          </button>
+          {total > 1 && (
+            <>
+              <button
+                type="button"
+                className="cm-lightbox-nav prev"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setPreview((index) => ((index ?? 0) - 1 + total) % total);
+                }}
+                aria-label="上一张"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                className="cm-lightbox-nav next"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setPreview((index) => ((index ?? 0) + 1) % total);
+                }}
+                aria-label="下一张"
+              >
+                ›
+              </button>
+            </>
+          )}
+          <img
+            className="cm-lightbox-img"
+            src={images[preview]}
+            alt={`第 ${preview + 1} 张图片`}
+            referrerPolicy="no-referrer"
+            onClick={(event) => event.stopPropagation()}
+          />
+          <span className="cm-lightbox-count">{preview + 1} / {total}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
 function BookSection({ books }: { books: CommunityPost['books'] }) {
   const nav = useNavigate();
   if (books.length === 0) return null;
@@ -61,7 +156,9 @@ function BookSection({ books }: { books: CommunityPost['books'] }) {
       <div className="cm-book-list">
         {books.map((book, index) => {
           const clickable = !!book.id;
-          const meta = [book.category, book.status].filter(Boolean).join(' · ');
+          const meta = formatBookMeta(book);
+          const metaText = [meta.category, meta.status].filter(Boolean).join(' · ');
+          const hasMeta = !!(meta.scoreText || metaText || meta.readCountText);
           return (
             <article
               className={`cm-book-card${clickable ? ' clickable' : ''}`}
@@ -88,12 +185,16 @@ function BookSection({ books }: { books: CommunityPost['books'] }) {
               </span>
               <span className="cm-book-copy">
                 <strong className="cm-book-title">{book.title || '未命名书籍'}</strong>
-                <span className="cm-book-author">{book.author || '作者未知'}</span>
-                <span className="cm-book-meta">
-                  {book.score > 0 && <span className="cm-book-score"><StarOutlined /> {book.score.toFixed(1)}</span>}
-                  {meta && <span>{meta}</span>}
-                  {book.readCountText && <span>{book.readCountText}</span>}
-                </span>
+                {book.author && <span className="cm-book-author">{book.author}</span>}
+                {hasMeta && (
+                  <span className="cm-book-meta">
+                    {meta.scoreText && (
+                      <span className="cm-book-score"><StarOutlined /> {meta.scoreText}</span>
+                    )}
+                    {metaText && <span>{metaText}</span>}
+                    {meta.readCountText && <span>{meta.readCountText}</span>}
+                  </span>
+                )}
                 {book.abstract && <span className="cm-book-abstract">{book.abstract}</span>}
               </span>
             </article>
@@ -203,6 +304,18 @@ export default function CommunityPostDetail() {
   };
 
   const commentTotal = comments ? (comments.total || comments.items.length) : 0;
+  const postStats = post ? [
+    post.replyCount > 0 ? { key: 'reply', icon: <MessageOutlined />, text: `${formatCommunityCount(post.replyCount)} 回复` } : null,
+    post.diggCount > 0 ? { key: 'digg', icon: <LikeOutlined />, text: `${formatCommunityCount(post.diggCount)} 赞` } : null,
+    post.collectCount > 0 ? { key: 'collect', icon: <StarOutlined />, text: `${formatCommunityCount(post.collectCount)} 收藏` } : null,
+    post.forwardCount > 0 ? { key: 'forward', icon: <ShareAltOutlined />, text: `${formatCommunityCount(post.forwardCount)} 转发` } : null,
+  ].filter((entry): entry is { key: string; icon: JSX.Element; text: string } => !!entry) : [];
+  const forumStats = post?.forum ? [
+    post.forum.viewCount > 0 ? `${formatCommunityCount(post.forum.viewCount)} 浏览` : '',
+    post.forum.joinCount > 0 ? `${formatCommunityCount(post.forum.joinCount)} 加入` : '',
+    post.forum.discussionCount > 0 ? `${formatCommunityCount(post.forum.discussionCount)} 讨论` : '',
+    post.forum.updatedAt > 0 ? `${formatRelativeTime(post.forum.updatedAt)}更新` : '',
+  ].filter(Boolean).join(' · ') : '';
 
   return (
     <div className="mp-page pl-page pl-detail-page cm-detail-page">
@@ -238,38 +351,18 @@ export default function CommunityPostDetail() {
               )}
             </header>
 
-            {post.images.length > 0 ? (
-              <div className={`pl-image-grid detail-images cm-detail-images count-${Math.min(post.images.length, 4)}`}>
-                {post.images.slice(0, 4).map((url, index) => (
-                  <span className="pl-image-cell" key={`${url}-${index}`}>
-                    <SafeImage
-                      src={url}
-                      alt=""
-                      fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
-                    />
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <div className="pl-detail-cover pl-detail-cover-text">
-                <span className="pl-text-cover pl-detail-text-cover pl-tone-1">
-                  <span className="pl-text-cover-inner">
-                    {textCover(post.title, post.text, 5, 18) || '社区动态'}
-                  </span>
-                </span>
-              </div>
-            )}
-
             <div className="pl-detail-body">
               <div className="cm-title-row">
                 {post.title && <h1 className="pl-detail-title">{post.title}</h1>}
                 <span className="cm-collect-badge" aria-label={`收藏 ${post.collectCount}`}>
-                  <StarOutlined /> {post.collectCount} 收藏
+                  <StarOutlined /> {formatCommunityCount(post.collectCount)} 收藏
                 </span>
               </div>
               {(post.text || post.pureContent) && (
                 <p className="pl-detail-text">{post.text || post.pureContent}</p>
               )}
+
+              <ImageGallery images={post.images} />
 
               {post.tags.length > 0 && (
                 <div className="cm-tags cm-detail-tags">
@@ -287,14 +380,16 @@ export default function CommunityPostDetail() {
                       className={`cm-topic-card${post.topic.id ? ' clickable' : ''}`}
                       disabled={!post.topic.id}
                       onClick={() => {
-                        if (post.topic?.id) nav(communityTopicPath(post.topic.id));
+                        if (post.topic?.id) nav(communityTopicPath(post.topic.id), { state: { fromCommunity: true } });
                       }}
                     >
                       <span className="cm-topic-icon"><FireOutlined /></span>
                       <span className="cm-topic-copy">
                         <span className="cm-card-kicker">话题</span>
                         <strong>{post.topic.title || '话题'}</strong>
-                        <span className="cm-card-sub">{post.topic.commentCount} 讨论</span>
+                        {post.topic.commentCount > 0 && (
+                          <span className="cm-card-sub">{formatCommunityCount(post.topic.commentCount)} 讨论</span>
+                        )}
                       </span>
                       {post.topic.id && <RightOutlined className="cm-card-arrow" />}
                     </button>
@@ -333,16 +428,9 @@ export default function CommunityPostDetail() {
                         />
                       </span>
                       <span className="pl-forum-copy">
-                        <span className="pl-forum-kicker">话题 / 圈子</span>
+                        <span className="pl-forum-kicker">圈子</span>
                         <strong>{post.forum.title || '圈子'}</strong>
-                        <span className="pl-forum-stats">
-                          {[
-                            post.forum.viewCount > 0 ? `${post.forum.viewCount} 浏览` : '',
-                            post.forum.joinCount > 0 ? `${post.forum.joinCount} 加入` : '',
-                            post.forum.discussionCount > 0 ? `${post.forum.discussionCount} 讨论` : '',
-                            post.forum.updatedAt > 0 ? `${formatRelativeTime(post.forum.updatedAt)}更新` : '',
-                          ].filter(Boolean).join(' · ') || '暂无统计'}
-                        </span>
+                        {forumStats && <span className="pl-forum-stats">{forumStats}</span>}
                       </span>
                       {post.forum.id && (
                         <span className="pl-forum-arrow" aria-hidden>
@@ -355,22 +443,23 @@ export default function CommunityPostDetail() {
               )}
 
               <div className="pl-detail-meta-row">
-                <time>{post.time > 0 ? formatRelativeTime(post.time) : '刚刚'}</time>
-                <span className="pl-detail-stats">
-                  <span><MessageOutlined /> {post.replyCount} 回复</span>
-                  <span><LikeOutlined /> {post.diggCount} 赞</span>
-                  <span><StarOutlined /> {post.collectCount} 收藏</span>
-                  <span><ShareAltOutlined /> {post.forwardCount} 转发</span>
-                </span>
+                {post.time > 0 && <time>{formatRelativeTime(post.time)}</time>}
+                {postStats.length > 0 && (
+                  <span className="pl-detail-stats">
+                    {postStats.map((entry) => (
+                      <span key={entry.key}>{entry.icon} {entry.text}</span>
+                    ))}
+                  </span>
+                )}
               </div>
             </div>
           </article>
 
           <BookSection books={post.books} />
 
-          <section className="pl-comments" aria-label="评论">
+          <section className="pl-comments cm-comments" aria-label="评论">
             <div className="pl-comments-head">
-              <h2 className="pl-comments-title">全部评论 <span>{commentTotal}</span></h2>
+              <h2 className="pl-comments-title">全部评论 <span>{formatCommunityCount(commentTotal)}</span></h2>
             </div>
 
             {!comments || comments.items.length === 0 ? (
@@ -399,10 +488,16 @@ export default function CommunityPostDetail() {
                           ))}
                         </div>
                       )}
-                      <div className="pl-comment-meta">
-                        <span><LikeOutlined /> {comment.likeCount}</span>
-                        <span><MessageOutlined /> {comment.replyCount}</span>
-                      </div>
+                      {(comment.likeCount > 0 || comment.replyCount > 0) && (
+                        <div className="pl-comment-meta">
+                          {comment.likeCount > 0 && (
+                            <span><LikeOutlined /> {formatCommunityCount(comment.likeCount)}</span>
+                          )}
+                          {comment.replyCount > 0 && (
+                            <span><MessageOutlined /> {formatCommunityCount(comment.replyCount)}</span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </article>
                 ))}
@@ -422,11 +517,6 @@ export default function CommunityPostDetail() {
               )}
             </div>
           </section>
-
-          <div className="pl-readonly-note" role="note">
-            <InfoCircleOutlined />
-            <span>当前仅支持浏览，不支持点赞/评论/发帖</span>
-          </div>
         </>
       ) : null}
     </div>

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { FireOutlined, InfoCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { FireOutlined, ReloadOutlined } from '@ant-design/icons';
 import ErrorRetry from '@/components/ErrorRetry';
-import InlineLoading from '@/components/InlineLoading';
 import SubpageHeader from '@/components/SubpageHeader';
 import {
   communityHotSearch,
+  communitySearchPath,
+  formatHotSearchStats,
   type CommunityHotSearchResult,
 } from '@/services/communityApi';
 import { errorText } from '@/services/messagesApi';
@@ -47,12 +48,13 @@ export default function CommunityHotSearch() {
   }, [tick]);
 
   const hasList = Boolean(result && result.available && result.items.length > 0);
+  const hasAnyStats = Boolean(result && result.items.some((item) => formatHotSearchStats(item).hasStats));
 
   return (
     <div className="mp-page pl-page cm-hotsearch-page">
       <SubpageHeader
         title="社区热搜榜"
-        subtitle={result?.updateDate ? `更新于 ${result.updateDate}` : '当前仅支持浏览'}
+        subtitle={result?.updateDate ? `更新于 ${result.updateDate}` : '看看书友都在搜什么'}
         onBack={goBack}
         extra={(
           <button
@@ -68,35 +70,55 @@ export default function CommunityHotSearch() {
       />
 
       {loading && !result ? (
-        <div className="loading">
-          <InlineLoading text="正在加载社区热搜榜…" />
+        <div className="cm-hotsearch-skeleton" aria-label="正在加载社区热搜榜">
+          {[0, 1, 2, 3, 4, 5].map((index) => (
+            <div className="cm-hotsearch-skeleton-row" key={index}>
+              <span className="cm-skeleton-dot" />
+              <span className="cm-skeleton-bar" />
+            </div>
+          ))}
         </div>
       ) : error && !result ? (
         <ErrorRetry message={error} onRetry={retry} />
       ) : hasList && result ? (
         <>
-          <div className="cm-hotsearch-head">
-            <h1 className="mp-title"><span className="mp-title-icon"><FireOutlined /></span>社区热搜榜</h1>
-            {result.updateDate && <span className="cm-update-date">更新于 {result.updateDate}</span>}
-          </div>
+          {!hasAnyStats && <p className="cm-hotsearch-source">榜单词来自番茄热搜</p>}
           <ol className="cm-hotsearch-list">
-            {result.items.map((item, index) => (
-              <li className="cm-hotsearch-item" key={`${item.rank}-${item.title}-${index}`}>
-                <span className={`cm-hot-rank${item.rank > 0 && item.rank <= 3 ? ' top' : ''}`}>
-                  {item.rank > 0 ? item.rank : index + 1}
-                </span>
-                <span className="cm-hotsearch-copy">
-                  <strong className="cm-hotsearch-title">
-                    {item.title}
-                    {item.isOfficial && <span className="cm-official-badge">官方活动</span>}
-                  </strong>
-                  <span className="cm-hotsearch-meta">
-                    {item.heatValue && <span>热度 {item.heatValue}</span>}
-                    <span>{item.discussCount} 讨论</span>
-                  </span>
-                </span>
-              </li>
-            ))}
+            {result.items.map((item, index) => {
+              const displayRank = item.rank > 0 ? item.rank : index + 1;
+              const stats = formatHotSearchStats(item);
+              return (
+                <li
+                  className={`cm-hotsearch-item${displayRank <= 3 ? ` top top-${displayRank}` : ''}`}
+                  key={`${item.rank}-${item.title}-${index}`}
+                >
+                  <button
+                    type="button"
+                    className="cm-hotsearch-row"
+                    onClick={() => nav(communitySearchPath(item.title), { state: { fromCommunity: true } })}
+                    aria-label={`搜索 ${item.title}`}
+                  >
+                    <span className={`cm-hot-rank${displayRank <= 3 ? ' top' : ''}`}>
+                      {displayRank}
+                    </span>
+                    <span className="cm-hotsearch-copy">
+                      <strong className="cm-hotsearch-title">
+                        {item.title}
+                        {item.isOfficial && <span className="cm-official-badge">官方活动</span>}
+                        {item.isHot && <span className="cm-hot-label hot">热</span>}
+                        {item.label && item.label !== '热' && <span className="cm-hot-label">{item.label}</span>}
+                      </strong>
+                      {stats.hasStats && (
+                        <span className="cm-hotsearch-meta">
+                          {stats.heatText && <span>{stats.heatText}</span>}
+                          {stats.discussText && <span>{stats.discussText}</span>}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ol>
           {error && <ErrorRetry compact message={error} onRetry={retry} />}
         </>
@@ -106,18 +128,15 @@ export default function CommunityHotSearch() {
           <div className="empty-state mp-empty cm-hotsearch-empty">
             <FireOutlined className="mp-empty-icon" />
             <p>社区热搜榜接口待确认，接入真实数据后显示</p>
-            {result?.message && <p className="mp-empty-hint">{result.message}</p>}
+            {result?.message && result.message !== '社区热搜榜接口待确认' && (
+              <p className="mp-empty-hint">{result.message}</p>
+            )}
             <button type="button" className="mp-load-more" onClick={() => nav('/community')}>
               返回社区广场
             </button>
           </div>
         </>
       )}
-
-      <div className="pl-readonly-note" role="note">
-        <InfoCircleOutlined />
-        <span>当前仅支持浏览，不支持点赞/评论/发帖</span>
-      </div>
     </div>
   );
 }

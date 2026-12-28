@@ -3,10 +3,10 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   CommentOutlined,
   FireOutlined,
-  InfoCircleOutlined,
   MessageOutlined,
   PictureOutlined,
   RightOutlined,
+  SearchOutlined,
   StarOutlined,
 } from '@ant-design/icons';
 import CommunityCardView from '@/components/CommunityCard';
@@ -16,10 +16,15 @@ import SafeImage from '@/components/SafeImage';
 import SubpageHeader from '@/components/SubpageHeader';
 import {
   appendCommunityTopicFeedPage,
+  communityForumPath,
   communityPostPath,
+  communitySearchPath,
   communityTopicDetail,
   communityTopicFeed,
+  communityTopicPath,
   DEFAULT_TOPIC_TAGS,
+  formatBookMeta,
+  formatCommunityCount,
   type CommunityCard,
   type CommunityHighlightTag,
   type CommunityTopic,
@@ -114,7 +119,6 @@ export default function CommunityTopicDetail() {
     };
   }, [topicId, tick]);
 
-  // 切换子筛选：清空当前列表并重新拉取
   const selectTag = (tagId: string, force = false) => {
     if (!force && tagId === activeTagId) return;
     const seq = ++tagSeqRef.current;
@@ -175,24 +179,36 @@ export default function CommunityTopicDetail() {
   };
 
   const openCard = (item: CommunityCard) => {
-    if (item.type === 'post' && item.id) {
-      nav(communityPostPath(item.id), { state: { fromCommunity: true } });
+    if (item.type === 'post') {
+      if (item.id) nav(communityPostPath(item.id), { state: { fromCommunity: true } });
       return;
     }
-    if (item.type === 'topic' && item.id) {
-      nav(`/community/topic/${encodeURIComponent(item.id)}`, { state: { fromCommunity: true } });
+    if (item.type === 'forum') {
+      const forumId = item.forumId || item.id;
+      if (forumId) nav(communityForumPath(forumId));
       return;
     }
-    if (item.type === 'booklist') {
-      const firstBook = item.books[0];
-      if (firstBook?.id) nav(`/book/${encodeURIComponent(firstBook.id)}`);
-    }
+    if (item.id) nav(communityTopicPath(item.id), { state: { fromCommunity: true } });
   };
 
   const topic = detail?.topic || null;
   const tags = topicTags(topic);
   const rankBooks = detail?.rankBooks;
   const showRank = Boolean(rankBooks && rankBooks.show && rankBooks.books.length > 0);
+  const richHtml = topic?.richContent?.html || '';
+  const searchQuery = (topic?.title || '').trim();
+  const forum = topic?.forum || null;
+  const forumStats = forum ? [
+    forum.viewCount > 0 ? `${formatCommunityCount(forum.viewCount)} 浏览` : '',
+    forum.joinCount > 0 ? `${formatCommunityCount(forum.joinCount)} 加入` : '',
+    forum.discussionCount > 0 ? `${formatCommunityCount(forum.discussionCount)} 讨论` : '',
+    forum.updatedAt > 0 ? `${formatRelativeTime(forum.updatedAt)}更新` : '',
+  ].filter(Boolean).join(' · ') : '';
+  const topicStats = topic ? [
+    topic.commentCount > 0 ? `${formatCommunityCount(topic.commentCount)} 讨论` : '',
+    topic.postCount > 0 ? `${formatCommunityCount(topic.postCount)} 帖子` : '',
+    topic.diggCount > 0 ? `${formatCommunityCount(topic.diggCount)} 热度` : '',
+  ].filter(Boolean) : [];
 
   return (
     <div className="mp-page pl-page cm-topic-page">
@@ -203,8 +219,19 @@ export default function CommunityTopicDetail() {
       />
 
       {loading && !detail ? (
-        <div className="loading">
-          <InlineLoading text="正在加载话题详情…" />
+        <div className="cm-topic-skeleton" aria-label="正在加载话题详情">
+          <div className="cm-skeleton-hero" />
+          <div className="cm-skeleton-line" />
+          <div className="cm-skeleton-line short" />
+          <div className="cm-skeleton-grid">
+            {[0, 1].map((index) => (
+              <div className="cm-skeleton-card" key={index}>
+                <div className="cm-skeleton-media" />
+                <div className="cm-skeleton-line" />
+                <div className="cm-skeleton-line short" />
+              </div>
+            ))}
+          </div>
         </div>
       ) : error && !detail ? (
         <ErrorRetry message={error} onRetry={retry} />
@@ -217,82 +244,87 @@ export default function CommunityTopicDetail() {
       ) : topic ? (
         <>
           <header className="cm-topic-hero">
-            {topic.cover && (
-              <div className="cm-topic-hero-cover">
-                <SafeImage
-                  src={topic.cover}
-                  alt=""
-                  fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
-                />
-              </div>
-            )}
-            <div className="cm-topic-hero-copy">
-              <h1 className="cm-topic-hero-title">{topic.title || '话题'}</h1>
-              {topic.content && <p className="cm-topic-hero-desc">{topic.content}</p>}
-              <div className="cm-topic-hero-stats">
-                <span><MessageOutlined /> {topic.commentCount} 讨论</span>
-                <span><FireOutlined /> {topic.diggCount} 热度</span>
-                {topic.postCount > 0 && <span>{topic.postCount} 帖子</span>}
-              </div>
-              {topic.tags.length > 0 && (
-                <div className="cm-tags">
-                  {topic.tags.slice(0, 5).map((tag, index) => (
-                    <span className="cm-tag" key={`${tag}-${index}`}>#{tag}</span>
-                  ))}
+            <div className="cm-topic-hero-main">
+              {topic.cover && (
+                <div className="cm-topic-hero-thumb">
+                  <SafeImage
+                    src={topic.cover}
+                    alt=""
+                    fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
+                  />
                 </div>
               )}
-              {topic.forum && (
-                <button
-                  type="button"
-                  className={`pl-forum-card cm-topic-forum${topic.forum.id ? ' clickable' : ''}`}
-                  disabled={!topic.forum.id}
-                  onClick={() => {
-                    if (!topic.forum?.id) return;
-                    nav(`/circle/${encodeURIComponent(topic.forum.id)}`, {
-                      state: {
-                        forum: {
-                          id: topic.forum.id,
-                          name: topic.forum.title,
-                          avatar: topic.forum.avatar,
-                          description: '',
-                          memberCount: topic.forum.joinCount,
-                          postCount: 0,
-                          discussionCount: topic.forum.discussionCount,
-                          viewCount: topic.forum.viewCount,
-                          updatedAt: topic.forum.updatedAt,
-                          schema: '',
-                        },
-                      },
-                    });
-                  }}
-                  aria-label={`进入${topic.forum.title || '圈子'}`}
-                >
-                  <span className="pl-forum-cover">
-                    <SafeImage
-                      src={topic.forum.avatar || topic.forum.cover}
-                      alt=""
-                      fallback={<CommentOutlined />}
-                    />
-                  </span>
-                  <span className="pl-forum-copy">
-                    <span className="pl-forum-kicker">话题 / 圈子</span>
-                    <strong>{topic.forum.title || '圈子'}</strong>
-                    <span className="pl-forum-stats">
-                      {[
-                        topic.forum.viewCount > 0 ? `${topic.forum.viewCount} 浏览` : '',
-                        topic.forum.discussionCount > 0 ? `${topic.forum.discussionCount} 讨论` : '',
-                        topic.forum.updatedAt > 0 ? `${formatRelativeTime(topic.forum.updatedAt)}更新` : '',
-                      ].filter(Boolean).join(' · ') || '暂无统计'}
-                    </span>
-                  </span>
-                  {topic.forum.id && (
-                    <span className="pl-forum-arrow" aria-hidden>
-                      <RightOutlined />
-                    </span>
-                  )}
-                </button>
-              )}
+              <div className="cm-topic-hero-copy">
+                <span className="cm-topic-kicker"><FireOutlined /> 话题</span>
+                <h1 className="cm-topic-hero-title">{topic.title || '话题'}</h1>
+                {topicStats.length > 0 && (
+                  <div className="cm-topic-hero-stats">
+                    <span><MessageOutlined /> {topicStats.join(' · ')}</span>
+                  </div>
+                )}
+                {topic.tags.length > 0 && (
+                  <div className="cm-tags">
+                    {topic.tags.slice(0, 5).map((tag, index) => (
+                      <span className="cm-tag" key={`${tag}-${index}`}>#{tag}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
+
+            {richHtml && (
+              <div
+                className="cm-rich-content"
+                // 已由 buildTopicRichContent 做白名单标签清洗、属性剥离与图片占位替换
+                dangerouslySetInnerHTML={{ __html: richHtml }}
+              />
+            )}
+
+            {forum && (
+              <button
+                type="button"
+                className={`pl-forum-card cm-topic-forum${forum.id ? ' clickable' : ''}`}
+                disabled={!forum.id}
+                onClick={() => {
+                  if (!forum.id) return;
+                  nav(`/circle/${encodeURIComponent(forum.id)}`, {
+                    state: {
+                      forum: {
+                        id: forum.id,
+                        name: forum.title,
+                        avatar: forum.avatar,
+                        description: '',
+                        memberCount: forum.joinCount,
+                        postCount: 0,
+                        discussionCount: forum.discussionCount,
+                        viewCount: forum.viewCount,
+                        updatedAt: forum.updatedAt,
+                        schema: '',
+                      },
+                    },
+                  });
+                }}
+                aria-label={`进入${forum.title || '圈子'}`}
+              >
+                <span className="pl-forum-cover">
+                  <SafeImage
+                    src={forum.avatar || forum.cover}
+                    alt=""
+                    fallback={<CommentOutlined />}
+                  />
+                </span>
+                <span className="pl-forum-copy">
+                  <span className="pl-forum-kicker">相关圈子</span>
+                  <strong>{forum.title || '圈子'}</strong>
+                  {forumStats && <span className="pl-forum-stats">{forumStats}</span>}
+                </span>
+                {forum.id && (
+                  <span className="pl-forum-arrow" aria-hidden>
+                    <RightOutlined />
+                  </span>
+                )}
+              </button>
+            )}
           </header>
 
           {showRank && rankBooks && (
@@ -303,6 +335,7 @@ export default function CommunityTopicDetail() {
               <div className="cm-rank-scroll">
                 {rankBooks.books.slice(0, 4).map((book, index) => {
                   const clickable = !!book.id;
+                  const meta = formatBookMeta(book);
                   return (
                     <button
                       type="button"
@@ -322,9 +355,14 @@ export default function CommunityTopicDetail() {
                         />
                       </span>
                       <span className="cm-rank-title">{book.title || '未命名书籍'}</span>
-                      <span className="cm-rank-author">{book.author || '作者未知'}</span>
-                      {book.score > 0 && (
-                        <span className="cm-book-score"><StarOutlined /> {book.score.toFixed(1)}</span>
+                      {book.author && <span className="cm-rank-author">{book.author}</span>}
+                      {(meta.scoreText || meta.readCountText) && (
+                        <span className="cm-rank-meta">
+                          {meta.scoreText && (
+                            <span className="cm-book-score"><StarOutlined /> {meta.scoreText}</span>
+                          )}
+                          {meta.readCountText && <span>{meta.readCountText}</span>}
+                        </span>
                       )}
                     </button>
                   );
@@ -344,26 +382,37 @@ export default function CommunityTopicDetail() {
                 onClick={() => selectTag(tag.tagId)}
               >
                 {tag.tagName || `标签 ${tag.tagId}`}
-                {tag.totalCount > 0 && <span className="cm-filter-count">{tag.totalCount}</span>}
+                {tag.totalCount > 0 && <span className="cm-filter-count">{formatCommunityCount(tag.totalCount)}</span>}
               </button>
             ))}
           </div>
 
           {feedLoading && !feed ? (
-            <div className="loading">
-              <InlineLoading text="正在加载话题帖子…" />
+            <div className="cm-skeleton-grid" aria-label="正在加载话题帖子">
+              {[0, 1].map((index) => (
+                <div className="cm-skeleton-card" key={index}>
+                  <div className="cm-skeleton-media" />
+                  <div className="cm-skeleton-line" />
+                  <div className="cm-skeleton-line short" />
+                </div>
+              ))}
             </div>
           ) : feedError && !feed ? (
             <ErrorRetry message={feedError} onRetry={() => selectTag(activeTagId, true)} />
           ) : feed && feed.items.length === 0 ? (
-            <div className="empty-state mp-empty">
+            <div className="empty-state mp-empty cm-topic-empty">
               <FireOutlined className="mp-empty-icon" />
-              <p>暂无内容</p>
-              <button
-                type="button"
-                className="mp-load-more"
-                onClick={() => selectTag(activeTagId, true)}
-              >
+              <p>暂无内容，去看看相关搜索</p>
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="mp-load-more"
+                  onClick={() => nav(communitySearchPath(searchQuery), { state: { fromCommunity: true } })}
+                >
+                  <SearchOutlined /> 搜索「{searchQuery}」
+                </button>
+              )}
+              <button type="button" className="cm-link-btn" onClick={() => selectTag(activeTagId, true)}>
                 刷新看看
               </button>
             </div>
@@ -396,11 +445,6 @@ export default function CommunityTopicDetail() {
               </div>
             </>
           ) : null}
-
-          <div className="pl-readonly-note" role="note">
-            <InfoCircleOutlined />
-            <span>当前仅支持浏览，不支持点赞/评论/发帖</span>
-          </div>
         </>
       ) : null}
     </div>

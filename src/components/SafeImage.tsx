@@ -35,6 +35,7 @@ export default function SafeImage({
       alt={alt}
       className={className}
       loading={loading}
+      referrerPolicy="no-referrer"
       draggable={false}
       onError={() => setFailed(true)}
     />
