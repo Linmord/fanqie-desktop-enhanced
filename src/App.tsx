@@ -27,6 +27,10 @@ const Groups = lazy(() => import('./pages/Messages/Groups'));
 const GroupChat = lazy(() => import('./pages/Messages/GroupChat'));
 const Plaza = lazy(() => import('./pages/Plaza'));
 const PostDetail = lazy(() => import('./pages/Plaza/PostDetail'));
+const Community = lazy(() => import('./pages/Community'));
+const CommunityPostDetail = lazy(() => import('./pages/Community/PostDetail'));
+const CommunityTopicDetail = lazy(() => import('./pages/Community/TopicDetail'));
+const CommunityHotSearch = lazy(() => import('./pages/Community/HotSearch'));
 const Circles = lazy(() => import('./pages/Circles'));
 const Circle = lazy(() => import('./pages/Circles/Circle'));
 
@@ -129,6 +133,11 @@ export default function App() {
           {/* 社区广场（只读浏览） */}
           <Route path="/plaza" element={<Page><Plaza /></Page>} />
           <Route path="/plaza/post/:postId" element={<Page><PostDetail /></Page>} />
+          {/* 社区广场（APP 书架推荐入口，只读浏览） */}
+          <Route path="/community" element={<Page><Community /></Page>} />
+          <Route path="/community/post/:postId" element={<Page><CommunityPostDetail /></Page>} />
+          <Route path="/community/topic/:topicId" element={<Page><CommunityTopicDetail /></Page>} />
+          <Route path="/community/hot-search" element={<Page><CommunityHotSearch /></Page>} />
           {/* 话题圈 / 圈子（只读浏览） */}
           <Route path="/circles" element={<Page><Circles /></Page>} />
           <Route path="/circle/:forumId" element={<Page><Circle /></Page>} />

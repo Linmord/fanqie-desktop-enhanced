@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ReloadOutlined, SearchOutlined, SyncOutlined, UsergroupAddOutlined } from '@ant-design/icons';
+import { FireOutlined, ReloadOutlined, SearchOutlined, SyncOutlined, UsergroupAddOutlined } from '@ant-design/icons';
 import { App as AntApp, Checkbox, Dropdown, Popconfirm, type MenuProps } from 'antd';
 import { useBookshelf } from '@/stores/bookshelf';
 import { isDramaJobActive, useDramaDownloads } from '@/stores/dramaDownloads';
@@ -704,6 +704,14 @@ export default function Bookshelf() {
           <UsergroupAddOutlined />
           <span>圈子</span>
         </button>
+        <button
+          type="button"
+          className="shelf-circles-entry shelf-community-entry"
+          onClick={() => nav('/community')}
+        >
+          <FireOutlined />
+          <span>社区广场</span>
+        </button>
         {user ? (
           <button
             className="shelf-sync"
@@ -1291,6 +1299,18 @@ export default function Bookshelf() {
     <div>
       {shelfHeader}
       {tabs}
+      <button
+        type="button"
+        className="shelf-community-card"
+        onClick={() => nav('/community')}
+      >
+        <span className="shelf-community-card-icon"><FireOutlined /></span>
+        <span className="shelf-community-card-copy">
+          <strong>社区广场</strong>
+          <span>热议话题 · 书荒推荐 · 书友讨论</span>
+        </span>
+        <span className="shelf-community-card-arrow">进入 →</span>
+      </button>
       {searchBar}
       {!loading && items.length > 0 && (
         <GroupBar

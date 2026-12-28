@@ -8,6 +8,7 @@ import {
   MessageOutlined,
   CompassOutlined,
   UsergroupAddOutlined,
+  FireOutlined,
   UserOutlined,
   DesktopOutlined,
   SunOutlined,
@@ -62,6 +63,7 @@ const navItems = [
   { to: '/circles', icon: <UsergroupAddOutlined />, label: '圈子' },
   { to: '/downloads', icon: <DownloadOutlined />, label: '下载' },
   { to: '/messages', icon: <MessageOutlined />, label: '消息' },
+  { to: '/community', icon: <FireOutlined />, label: '社区广场' },
   { to: '/plaza', icon: <CompassOutlined />, label: '广场' },
 ];
 
