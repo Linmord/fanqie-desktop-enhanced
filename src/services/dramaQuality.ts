@@ -143,6 +143,163 @@ export function resolveDramaDownloadQuality(
   return pickDramaPlaybackQuality(resolutions, '');
 }
 
+/** 单集播放失败后最多自动回退的档位数（不含最初失败档）。 */
+export const DRAMA_MAX_FALLBACK_ATTEMPTS = 2;
+
+export interface DramaFallbackQualityOptions {
+  /** 已经尝试过的档位（不区分大小写）；当前档位会被自动排除。 */
+  attempted?: Iterable<string>;
+  /** 仅用于兼容旧调用/元数据冲突场景；回退档必须以 resolutions 里真实存在且低于当前档为准，不能直接采信它。 */
+  defaultResolution?: string;
+}
+
+function resolutionSortValue(item: DramaResolution): { height: number; bitrate: number } {
+  return {
+    height: item.height || resolutionHeight(item.label),
+    bitrate: Number(item.bitrate) || 0,
+  };
+}
+
+function sortResolutionsDesc(list: DramaResolution[]): DramaResolution[] {
+  return list.slice().sort((a, b) => {
+    const av = resolutionSortValue(a);
+    const bv = resolutionSortValue(b);
+    if (av.height !== bv.height) return bv.height - av.height;
+    return bv.bitrate - av.bitrate;
+  });
+}
+
+/**
+ * 单集失败后的自动降档选择：
+ * - 只在 resolutions 里选真实存在的档，标签必须与当前有效播放档不同；
+ * - 优先选带 default 标记的较低档（比 data.defaultResolution 更可信：后端可能把 720p 标成 default）；
+ * - 否则按 height/bitrate 取「下一次档」（低于当前档里最高的一档；同高度取更低码率）；
+ * - attempted 里的档位（含失败的当前档）不会重复选，用于防止同集无限回退。
+ * 找不到可用较低档时返回空字符串。
+ */
+export function pickDramaFallbackQuality(
+  resolutions: DramaResolution[] | undefined,
+  activeQuality: string,
+  options: DramaFallbackQualityOptions = {},
+): string {
+  const list = (resolutions || []).filter((item) => item && item.label);
+  if (!list.length) return '';
+  const activeRaw = String(activeQuality || '').trim();
+  const activeLower = activeRaw.toLowerCase();
+  const activeItem = activeLower
+    ? list.find((item) => item.label.toLowerCase() === activeLower)
+    : undefined;
+  const activeValue = activeItem
+    ? resolutionSortValue(activeItem)
+    : { height: resolutionHeight(activeRaw), bitrate: 0 };
+  const activeHeight = activeItem ? activeValue.height : resolutionHeight(activeRaw);
+  const activeBitrate = activeValue.bitrate;
+  const attempted = new Set<string>();
+  for (const quality of options.attempted || []) {
+    const lower = String(quality || '').trim().toLowerCase();
+    if (lower) attempted.add(lower);
+  }
+  if (activeLower) attempted.add(activeLower);
+
+  const baseCandidates = list.filter((item) => {
+    const lower = item.label.toLowerCase();
+    if (!lower || lower === activeLower || attempted.has(lower)) return false;
+    return true;
+  });
+  if (!baseCandidates.length) return '';
+
+  const lowerCandidates = activeHeight > 0
+    ? baseCandidates.filter((item) => {
+      const value = resolutionSortValue(item);
+      if (value.height !== activeHeight) return value.height < activeHeight;
+      // 同高度允许回退到更低码率，但不允许同高度更高码率。
+      return activeBitrate > 0 && value.bitrate > 0 && value.bitrate < activeBitrate;
+    })
+    : [];
+  const defaultCandidates = baseCandidates.filter((item) => item.default);
+  if (activeHeight > 0) {
+    const lowerDefault = defaultCandidates.filter((item) => lowerCandidates.includes(item));
+    if (lowerDefault.length) return sortResolutionsDesc(lowerDefault)[0].label;
+    return lowerCandidates.length ? sortResolutionsDesc(lowerCandidates)[0].label : '';
+  }
+  // 当前档标签无法解析高度（例如历史/未知标签）时只信任后端标了 default 的真实档。
+  return defaultCandidates.length ? sortResolutionsDesc(defaultCandidates)[0].label : '';
+}
+
+/** 记录「某集 + 某档」是否已经尝试过，防止同一集无限重试同一地址。 */
+export function dramaFallbackAttemptKey(videoId: string, quality: string): string {
+  const id = String(videoId || '').trim();
+  const q = String(quality || '').trim().toLowerCase();
+  if (!id || !q) return '';
+  return `${id}\u0000${q}`;
+}
+
+/** 从尝试集合里取出某一集已经试过的档位（小写、去重、保持插入顺序）。 */
+export function dramaAttemptedQualitiesForVideo(
+  keys: Iterable<string>,
+  videoId: string,
+): string[] {
+  const id = String(videoId || '').trim();
+  if (!id) return [];
+  const prefix = `${id}\u0000`;
+  const result: string[] = [];
+  for (const raw of keys) {
+    const key = String(raw || '');
+    if (!key.startsWith(prefix)) continue;
+    const quality = key.slice(prefix.length).trim();
+    if (quality && !result.includes(quality)) result.push(quality);
+  }
+  return result;
+}
+
+/** 清晰度/默认档元数据签名，用于判断切集后补回的元数据是否发生变化。 */
+export function dramaMetadataSignature(
+  resolutions: DramaResolution[] | undefined,
+  defaultResolution?: string,
+): string {
+  const parts = (resolutions || [])
+    .filter((item) => item && item.label)
+    .map((item) => [
+      item.label,
+      item.height ?? '',
+      item.bitrate ?? '',
+      item.codec ?? '',
+      item.default ? '1' : '0',
+    ].join(':'));
+  return `${parts.join('|')}\u0001${String(defaultResolution || '').trim().toLowerCase()}`;
+}
+
+export interface DramaFallbackMetadataRetryInput {
+  failedVideoId: string;
+  currentVideoId: string;
+  activeQuality: string;
+  attempted: Iterable<string>;
+  failedSignature: string;
+  resolutions: DramaResolution[] | undefined;
+  defaultResolution?: string;
+  metadataRetried?: boolean;
+  maxFallbackAttempts?: number;
+}
+
+/**
+ * 失败时若 resolutions 还是上一集的乐观元数据，随后 dramaPlay 合并到新元数据（含新 default），
+ * 满足「同一集 + 仍处于失败态 + 元数据变化 + 还有回退预算」时返回一个可用回退档，供页面自动重试一次。
+ */
+export function retryDramaFallbackAfterMetadata(
+  input: DramaFallbackMetadataRetryInput,
+): string {
+  if (!input.failedVideoId || input.failedVideoId !== input.currentVideoId) return '';
+  if (input.metadataRetried) return '';
+  const currentSignature = dramaMetadataSignature(input.resolutions, input.defaultResolution);
+  if (currentSignature === input.failedSignature) return '';
+  const tried = dramaAttemptedQualitiesForVideo(input.attempted, input.failedVideoId);
+  const maxAttempts = input.maxFallbackAttempts ?? DRAMA_MAX_FALLBACK_ATTEMPTS;
+  if (tried.length > maxAttempts) return '';
+  return pickDramaFallbackQuality(input.resolutions, input.activeQuality, {
+    attempted: tried,
+  });
+}
+
 export interface DramaStreamChoice {
   videoId: string;
   quality: string;

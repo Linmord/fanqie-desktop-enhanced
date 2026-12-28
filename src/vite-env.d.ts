@@ -25,6 +25,7 @@ interface NativeAPI {
   narrationEpisodeLocation?(abookId: string, itemId: string): Promise<import('./types').NarrationEpisodeLocation>;
   cacheNarrationText?(abookId: string, itemId: string): Promise<import('./types').NarrationTextCacheState>;
   preheatNarrationNext?(abookId: string, itemId: string): Promise<{ queued: number; itemIds: string[] }>;
+  preheatAudio?(itemId: string, toneId: number): Promise<{ queued: number; itemIds: string[] }>;
   /** 按章节逐文件核对听书音频缓存 */
   audioCacheStats?(bookId: string, chapterIds: string[], toneId: string, scope?: 'chapters' | 'episodes'): Promise<import('./services/audioLocal').AudioCacheStats>;
   /** 只清指定书籍/音色的音频文件，正在播放的章节由后端跳过 */

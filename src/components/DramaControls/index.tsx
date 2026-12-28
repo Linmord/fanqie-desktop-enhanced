@@ -33,6 +33,19 @@ import {
 } from '@/services/playbackPrefs';
 import { dramaPlaybackFormatLabel, pickDramaPlaybackQuality } from '@/services/dramaQuality';
 import { nativeHevcPlaybackSupported, type DramaMediaElement } from '@/services/dramaMedia';
+import {
+  DramaSeekPreviewController,
+  SEEK_PREVIEW_OVERLAY_WIDTH,
+  clampSeekPreviewLeft,
+  clampSeekPreviewTime,
+  formatSeekPreviewClock,
+  seekPreviewCacheKey,
+  seekPreviewRatio,
+  seekPreviewTime,
+  type SeekPreviewFrame,
+  type SeekPreviewTarget,
+} from '@/services/dramaSeekPreview';
+import { DramaSeekPreviewLoader } from '@/services/dramaSeekPreviewLoader';
 import { applyRemotePipQuality, clampPipRate } from '@/services/dramaPipLogic';
 import { broadcastPipPrefs, onPipSyncFromOtherWindow } from '@/stores/dramaPip';
 import { useAccount } from '@/stores/account';
@@ -359,6 +372,19 @@ interface Props {
   onSeriesSeek?: (sec: number) => void;
   playMode?: 'episode' | 'series';
   onTogglePlayMode?: () => void;
+  /** 进度条 seek 预览：把显示时间轴秒数映射到具体集/清晰度/集内时间；不传时用当前集兜底 */
+  seekPreviewResolve?: (displaySec: number) => SeekPreviewTarget | null;
+  /** 是否在线（影响 /drama-stream 的 q/hevc 参数）；默认 true */
+  seekPreviewOnline?: boolean;
+}
+
+interface SeekPreviewOverlayState {
+  visible: boolean;
+  left: number;
+  timeSec: number;
+  frame: SeekPreviewFrame | null;
+  pending: boolean;
+  degraded: boolean;
 }
 
 /** 自绘播放器控制条：播放/进度、倍速、画面、分辨率、弹幕、音量、竖屏、页内全屏与播放器全屏。 */
@@ -418,6 +444,8 @@ export default function DramaControls({
   onSeriesSeek,
   playMode = 'episode',
   onTogglePlayMode,
+  seekPreviewResolve,
+  seekPreviewOnline = true,
 }: Props) {
   const [initialPrefs] = useState(readDramaPlayerPrefs);
   const [playing, setPlaying] = useState(false);
@@ -440,6 +468,7 @@ export default function DramaControls({
   // 弹幕正文里的表情码要和评论用同一份表情表，否则只显示 [笑哭] 原文
   const [emojis, setEmojis] = useState<Record<string, string>>({});
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [preview, setPreview] = useState<SeekPreviewOverlayState | null>(null);
 
   useEffect(() => {
     onPlayingChange?.(playing);
@@ -483,6 +512,20 @@ export default function DramaControls({
         : data.episodes.find((episode) => episode.videoId === displayVideoId)?.duration) ?? 0,
     ),
   );
+  const seekPreviewResolveRef = useRef(seekPreviewResolve);
+  seekPreviewResolveRef.current = seekPreviewResolve;
+  const seekPreviewOnlineRef = useRef(seekPreviewOnline);
+  seekPreviewOnlineRef.current = seekPreviewOnline;
+  const displayTotalRef = useRef(displayTotal);
+  displayTotalRef.current = displayTotal;
+  const previewKeyRef = useRef('');
+  const previewVisibleRef = useRef(false);
+  const previewRafRef = useRef(0);
+  const previewPendingRef = useRef<{ x: number; track: HTMLDivElement } | null>(null);
+  const previewDragRef = useRef<{ pointerId: number; track: HTMLDivElement } | null>(null);
+  const previewSuppressClickRef = useRef(0);
+  const seekPreviewLoaderRef = useRef<DramaSeekPreviewLoader | null>(null);
+  const seekPreviewControllerRef = useRef<DramaSeekPreviewController | null>(null);
 
   useEffect(() => {
     if (seriesMode) return;
@@ -594,15 +637,17 @@ export default function DramaControls({
     if (seriesMode) setTotal(seriesTotalDuration || 0);
   }, [seriesMode, seriesTotalDuration]);
 
-  const controlsPinned = volumeOpen || rateOpen || ratioOpen || resOpen || commentOpen || pinned;
+  const previewPinned = preview !== null;
+  const controlsPinned = volumeOpen || rateOpen || ratioOpen || resOpen || commentOpen || pinned || previewPinned;
   const panelsOpen = volumeOpen || rateOpen || ratioOpen || resOpen || commentOpen;
+  const controlsOverlayOpen = panelsOpen || previewPinned;
 
   useEffect(() => {
-    onPanelOpenChange?.(panelsOpen);
+    onPanelOpenChange?.(controlsOverlayOpen);
     return () => {
-      if (panelsOpen) onPanelOpenChange?.(false);
+      if (controlsOverlayOpen) onPanelOpenChange?.(false);
     };
-  }, [panelsOpen, onPanelOpenChange]);
+  }, [controlsOverlayOpen, onPanelOpenChange]);
 
   useEffect(() => {
     const player = videoRef.current?.parentElement;
@@ -807,8 +852,224 @@ export default function DramaControls({
       onSeriesSeek(Math.min(displayTotal || Number.MAX_SAFE_INTEGER, Math.max(0, sec)));
       return;
     }
-    el.currentTime = Math.min(el.duration || 0, Math.max(0, sec));
+    const duration = el.duration;
+    // 切集加载中 duration 还是 0：不能把用户点的进度位置夹成 0，否则会丢掉这次 seek/从 0 重播。
+    const max = Number.isFinite(duration) && duration > 0 ? duration : Number.MAX_SAFE_INTEGER;
+    el.currentTime = Math.min(max, Math.max(0, sec));
   }, [displayTotal, onSeriesSeek, seriesMode, videoRef]);
+
+  const getSeekPreviewController = () => {
+    if (seekPreviewControllerRef.current) return seekPreviewControllerRef.current;
+    const loader = new DramaSeekPreviewLoader({
+      isOnline: () => seekPreviewOnlineRef.current,
+    });
+    seekPreviewLoaderRef.current = loader;
+    const controller = new DramaSeekPreviewController({
+      loader: loader.load,
+      disposeLoader: () => loader.dispose(),
+    });
+    seekPreviewControllerRef.current = controller;
+    return controller;
+  };
+
+  const resolveSeekPreviewTarget = (sec: number): SeekPreviewTarget | null => {
+    const total = displayTotalRef.current;
+    const safeSec = Number.isFinite(sec) ? Math.max(0, Math.min(sec, total > 0 ? total : sec)) : 0;
+    try {
+      const resolved = seekPreviewResolveRef.current?.(safeSec);
+      if (resolved) {
+        const videoId = String(resolved.videoId || '').trim();
+        if (!videoId) return null;
+        return {
+          videoId,
+          quality: String(resolved.quality || ''),
+          localTime: Math.max(0, Number.isFinite(resolved.localTime) ? resolved.localTime : 0),
+        };
+      }
+    } catch {
+      return null;
+    }
+    const qualityLabel = effectiveQuality || quality || data.defaultResolution || '';
+    if (seriesMode) {
+      const vid = seriesVideoId || data.videoId;
+      if (!vid) return null;
+      const local = clampSeekPreviewTime(safeSec - (seriesEpisodeOffset || 0), seriesEpisodeDuration || 0);
+      return { videoId: vid, quality: qualityLabel, localTime: local };
+    }
+    if (!data.videoId) return null;
+    return { videoId: data.videoId, quality: qualityLabel, localTime: clampSeekPreviewTime(safeSec, total) };
+  };
+
+  const hideSeekPreview = () => {
+    if (previewRafRef.current) {
+      window.cancelAnimationFrame(previewRafRef.current);
+      previewRafRef.current = 0;
+    }
+    previewPendingRef.current = null;
+    previewKeyRef.current = '';
+    previewVisibleRef.current = false;
+    seekPreviewControllerRef.current?.cancel();
+    setPreview(null);
+  };
+
+  const updateSeekPreviewAt = (clientX: number, track: HTMLDivElement) => {
+    const total = displayTotalRef.current;
+    if (!(total > 0)) {
+      hideSeekPreview();
+      return;
+    }
+    const rect = track.getBoundingClientRect();
+    if (!rect || !(rect.width > 0)) return;
+    const ratio = seekPreviewRatio(clientX, rect);
+    const timeSec = seekPreviewTime(ratio, total);
+    const left = clampSeekPreviewLeft(clientX - rect.left, rect.width, SEEK_PREVIEW_OVERLAY_WIDTH, 6);
+    const target = resolveSeekPreviewTarget(timeSec);
+    previewVisibleRef.current = true;
+    if (!target) {
+      previewKeyRef.current = '';
+      seekPreviewControllerRef.current?.cancel();
+      setPreview({ visible: true, left, timeSec, frame: null, pending: false, degraded: true });
+      return;
+    }
+    const key = seekPreviewCacheKey(target.videoId, target.quality, target.localTime);
+    if (previewKeyRef.current === key) {
+      setPreview((prev) => (prev ? { ...prev, visible: true, left, timeSec } : prev));
+      return;
+    }
+    previewKeyRef.current = key;
+    setPreview({ visible: true, left, timeSec, frame: null, pending: true, degraded: false });
+    const controller = getSeekPreviewController();
+    controller.request(target, (result) => {
+      if (previewKeyRef.current !== key || !previewVisibleRef.current) return;
+      setPreview((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          frame: result.frame,
+          pending: false,
+          degraded: result.degraded || !result.frame,
+        };
+      });
+    });
+  };
+
+  const scheduleSeekPreviewAt = (clientX: number, track: HTMLDivElement) => {
+    previewPendingRef.current = { x: clientX, track };
+    if (previewRafRef.current) return;
+    previewRafRef.current = window.requestAnimationFrame(() => {
+      previewRafRef.current = 0;
+      const pending = previewPendingRef.current;
+      previewPendingRef.current = null;
+      if (!pending) return;
+      updateSeekPreviewAt(pending.x, pending.track);
+    });
+  };
+
+  const onProgressPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (!(displayTotalRef.current > 0)) return;
+    event.preventDefault();
+    const track = event.currentTarget;
+    try {
+      track.setPointerCapture(event.pointerId);
+    } catch {
+      /* 某些旧内核/合成事件不支持 pointer capture */
+    }
+    previewDragRef.current = { pointerId: event.pointerId, track };
+    if (previewRafRef.current) {
+      window.cancelAnimationFrame(previewRafRef.current);
+      previewRafRef.current = 0;
+    }
+    previewPendingRef.current = null;
+    updateSeekPreviewAt(event.clientX, track);
+  };
+
+  const onProgressPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = previewDragRef.current;
+    if (drag) {
+      if (event.pointerId !== drag.pointerId) return;
+      scheduleSeekPreviewAt(event.clientX, drag.track);
+      return;
+    }
+    if (event.pointerType === 'touch') return;
+    scheduleSeekPreviewAt(event.clientX, event.currentTarget);
+  };
+
+  const onProgressPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = previewDragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    previewDragRef.current = null;
+    try {
+      drag.track.releasePointerCapture(event.pointerId);
+    } catch {
+      /* ignore */
+    }
+    if (previewRafRef.current) {
+      window.cancelAnimationFrame(previewRafRef.current);
+      previewRafRef.current = 0;
+    }
+    previewPendingRef.current = null;
+    previewSuppressClickRef.current = Date.now();
+    const total = displayTotalRef.current;
+    if (total > 0) {
+      const rect = drag.track.getBoundingClientRect();
+      if (rect && rect.width > 0) {
+        const ratio = seekPreviewRatio(event.clientX, rect);
+        seek(seekPreviewTime(ratio, total));
+      }
+    }
+    hideSeekPreview();
+  };
+
+  const onProgressPointerCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = previewDragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    previewDragRef.current = null;
+    try {
+      drag.track.releasePointerCapture(event.pointerId);
+    } catch {
+      /* ignore */
+    }
+    hideSeekPreview();
+  };
+
+  const onProgressPointerEnter = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (previewDragRef.current) return;
+    if (event.pointerType === 'touch') return;
+    updateSeekPreviewAt(event.clientX, event.currentTarget);
+  };
+
+  const onProgressPointerLeave = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (previewDragRef.current) return;
+    if (event.pointerType === 'touch') return;
+    hideSeekPreview();
+  };
+
+  const onProgressContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    // 触摸长按不弹系统菜单，也不影响拖动 seek
+    event.preventDefault();
+  };
+
+  useEffect(() => {
+    return () => {
+      if (previewRafRef.current) {
+        window.cancelAnimationFrame(previewRafRef.current);
+        previewRafRef.current = 0;
+      }
+      previewPendingRef.current = null;
+      previewDragRef.current = null;
+      previewKeyRef.current = '';
+      previewVisibleRef.current = false;
+      seekPreviewControllerRef.current?.dispose();
+      seekPreviewControllerRef.current = null;
+      seekPreviewLoaderRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (previewVisibleRef.current || previewKeyRef.current) hideSeekPreview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [displayVideoId, data.videoId, effectiveQuality]);
 
   const applyRatio = (next: (typeof RATIOS)[number]) => {
     setRatio(next);
@@ -1057,12 +1318,44 @@ export default function DramaControls({
         </div>
         <div
           className="drama-controls-progress"
+          onPointerDown={onProgressPointerDown}
+          onPointerMove={onProgressPointerMove}
+          onPointerUp={onProgressPointerUp}
+          onPointerCancel={onProgressPointerCancel}
+          onPointerEnter={onProgressPointerEnter}
+          onPointerLeave={onProgressPointerLeave}
+          onContextMenu={onProgressContextMenu}
           onClick={(event) => {
+            if (!(displayTotal > 0)) return;
+            const suppressedAt = previewSuppressClickRef.current;
+            if (suppressedAt > 0) {
+              previewSuppressClickRef.current = 0;
+              if (Date.now() - suppressedAt < 600) return;
+            }
             const rect = event.currentTarget.getBoundingClientRect();
-            seek(((event.clientX - rect.left) / rect.width) * (displayTotal || 0));
+            seek(seekPreviewTime(seekPreviewRatio(event.clientX, rect), displayTotal));
           }}
         >
           <i style={{ width: displayTotal ? `${Math.min(100, Math.max(0, (cur / displayTotal) * 100))}%` : '0%' }} />
+          {preview && preview.visible && (
+            <div className="drama-seek-preview" style={{ left: `${preview.left}px` }} aria-hidden="true">
+              <div className="drama-seek-preview-card">
+                {preview.frame ? (
+                  <img className="drama-seek-preview-img" src={preview.frame.url} alt="" draggable={false} />
+                ) : preview.degraded ? (
+                  <div className="drama-seek-preview-empty drama-seek-preview-degraded">
+                    <span>仅时间预览</span>
+                  </div>
+                ) : (
+                  <div className="drama-seek-preview-empty">
+                    <LoadingOutlined />
+                    <span>加载画面…</span>
+                  </div>
+                )}
+                <div className="drama-seek-preview-time">{formatSeekPreviewClock(preview.timeSec)}</div>
+              </div>
+            </div>
+          )}
         </div>
         {commentOpen && (
           <div className="drama-comment-row" ref={commentRow}>

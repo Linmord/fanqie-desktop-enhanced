@@ -22,7 +22,11 @@ import {
   parseFmp4TrackTimescalesDetailed,
   type Fmp4TrackTimescalesDetailed,
 } from './dramaMseUtils.ts';
-import { withDramaAuthToken } from './dramaQuality.ts';
+import {
+  pickDramaFallbackQuality,
+  withDramaAuthToken,
+} from './dramaQuality.ts';
+import type { DramaResolution } from '@/types';
 import {
   resolveTranscodeJobPlan,
   type TranscodeJobPlan,
@@ -292,6 +296,129 @@ export function isRetryableSeriesError(error: unknown): boolean {
   if (name === 'TimeoutError' || name === 'NetworkError') return true;
   const message = error instanceof Error ? error.message : String(error);
   return /timeout|timed out|failed to fetch|fetch failed|network\s*error|load failed|network request failed/i.test(message);
+}
+
+export const SERIES_AUTO_RECOVER_MAX_ATTEMPTS = 2;
+export const SERIES_AUTO_RECOVER_BASE_DELAY_MS = 1000;
+export const SERIES_MAX_QUALITY_FALLBACKS = 2;
+
+/** 全剧 producer 失败后的整轮恢复退避：1000 / 2000ms。 */
+export function seriesAutoRecoverDelayMs(attempt: number): number {
+  const index = Number.isFinite(attempt) && attempt > 0 ? Math.floor(attempt) : 0;
+  return SERIES_AUTO_RECOVER_BASE_DELAY_MS * Math.pow(2, index);
+}
+
+/** 全剧失败是否值得自动重试：已有可重试网络/超时/5xx，加上瞬时 403/408/429 与视频解码/MSE 错误。 */
+export function isRecoverableSeriesFailure(error: unknown): boolean {
+  if (!error) return false;
+  if (isRetryableSeriesError(error)) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  if (/\bHTTP\s*(?:403|408|429|5\d\d)\b/i.test(message)) return true;
+  if (/全剧视频播放错误|video\s*error/i.test(message)) return true;
+  if (/全剧起播超时|全剧跳转超时|全剧片段请求超时|MediaSource\s*打开超时|timed out|timeout/i.test(message)) return true;
+  return false;
+}
+
+export interface SeriesFailureAutoRetryInput {
+  error: unknown;
+  attempt: number;
+  maxAttempts?: number;
+  disposed?: boolean;
+  unlockIndex?: number | null;
+}
+
+export type SeriesFailureAutoRetryPlan =
+  | { action: 'retry'; attempt: number; delayMs: number }
+  | { action: 'exhausted' };
+
+/**
+ * producer 失败后的有限次自动恢复计划：保持播放意图/全局位置，只清 failedError 后重新 kickProducer。
+ * 不可恢复错误、已 dispose、needUnlock 或重试次数用尽时返回 exhausted。
+ */
+export function planSeriesFailureAutoRetry(
+  input: SeriesFailureAutoRetryInput,
+): SeriesFailureAutoRetryPlan {
+  if (input.disposed || input.unlockIndex != null) return { action: 'exhausted' };
+  if (!isRecoverableSeriesFailure(input.error)) return { action: 'exhausted' };
+  const maxAttempts = Number.isFinite(input.maxAttempts)
+    ? Math.max(0, Math.floor(input.maxAttempts as number))
+    : SERIES_AUTO_RECOVER_MAX_ATTEMPTS;
+  const attempt = Number.isFinite(input.attempt) && input.attempt > 0
+    ? Math.floor(input.attempt)
+    : 0;
+  if (attempt >= maxAttempts) return { action: 'exhausted' };
+  return {
+    action: 'retry',
+    attempt: attempt + 1,
+    delayMs: seriesAutoRecoverDelayMs(attempt),
+  };
+}
+
+export interface SeriesQualityFallbackInput {
+  activeQuality: string;
+  resolutions: DramaResolution[] | undefined;
+  attemptedQualities?: Iterable<string>;
+  defaultResolution?: string;
+  maxFallbackAttempts?: number;
+}
+
+export interface SeriesQualityFallbackPlan {
+  failedQuality: string;
+  attempted: string[];
+  fallbackQuality: string;
+  exhausted: boolean;
+}
+
+/**
+ * 全剧自动恢复用尽后的降档计划：同一清晰度重复失败直接判 exhausted（防循环），
+ * 否则在真实存在的较低档里按默认档优先/height+bitrate 下一档选择；最多降 maxFallbackAttempts 次。
+ */
+export function planSeriesQualityFallback(
+  input: SeriesQualityFallbackInput,
+): SeriesQualityFallbackPlan {
+  const failedQuality = String(input.activeQuality || '').trim();
+  const attempted = new Set<string>();
+  for (const raw of input.attemptedQualities || []) {
+    const q = String(raw || '').trim().toLowerCase();
+    if (q) attempted.add(q);
+  }
+  const failedLower = failedQuality.toLowerCase();
+  const maxAttempts = Number.isFinite(input.maxFallbackAttempts)
+    ? Math.max(0, Math.floor(input.maxFallbackAttempts as number))
+    : SERIES_MAX_QUALITY_FALLBACKS;
+  if (failedLower) attempted.add(failedLower);
+  const attemptedList = Array.from(attempted);
+  const exhausted = (): SeriesQualityFallbackPlan => ({
+    failedQuality,
+    attempted: attemptedList,
+    fallbackQuality: '',
+    exhausted: true,
+  });
+  if (!failedQuality || !failedLower) {
+    return {
+      failedQuality,
+      attempted: attemptedList,
+      fallbackQuality: '',
+      exhausted: true,
+    };
+  }
+  const previouslyTriedThisQuality = (input.attemptedQualities
+    ? Array.from(input.attemptedQualities).map((q) => String(q || '').trim().toLowerCase())
+    : []).includes(failedLower);
+  if (previouslyTriedThisQuality) return exhausted();
+  // 第 1 次失败：attempted 里只有失败档，允许降 1 档；已降过 max 次后再失败即耗尽。
+  if (attempted.size > maxAttempts) return exhausted();
+  const fallbackQuality = pickDramaFallbackQuality(input.resolutions, failedQuality, {
+    attempted,
+    defaultResolution: input.defaultResolution,
+  });
+  if (!fallbackQuality) return exhausted();
+  return {
+    failedQuality,
+    attempted: attemptedList,
+    fallbackQuality,
+    exhausted: false,
+  };
 }
 
 export interface DramaSegmentHeaderInfo {
@@ -861,6 +988,10 @@ export class DramaSeriesEngine {
   private lastEmittedEpisode = -2;
   private lastState: SeriesEngineState | null = null;
   private failedError: Error | null = null;
+  private autoRecoverAttempt = 0;
+  private autoRecoverTimer: number | undefined;
+  private autoRecoverPlayIntent = false;
+  private failureExhausted = false;
   private familyAbort = new AbortController();
 
   constructor(options: DramaSeriesEngineOptions) {
@@ -942,7 +1073,26 @@ export class DramaSeriesEngine {
     return path;
   }
 
-  private clearFailedError(): boolean {
+  private clearAutoRecoverTimer(): void {
+    if (this.autoRecoverTimer != null) {
+      window.clearTimeout(this.autoRecoverTimer);
+      this.autoRecoverTimer = undefined;
+    }
+  }
+
+  private resetAutoRecover(): void {
+    this.clearAutoRecoverTimer();
+    this.autoRecoverAttempt = 0;
+    this.autoRecoverPlayIntent = false;
+    this.failureExhausted = false;
+  }
+
+  private clearFailedError(resetAutoRecover = true): boolean {
+    if (resetAutoRecover) this.resetAutoRecover();
+    else {
+      this.clearAutoRecoverTimer();
+      this.failureExhausted = false;
+    }
     const had = this.failedError != null;
     if (had) {
       this.failedError = null;
@@ -1001,9 +1151,10 @@ export class DramaSeriesEngine {
       return;
     }
     this.cursor = { episodeIndex: loc.episodeIndex, localStart: loc.localTime };
+    this.autoRecoverPlayIntent = this.options.autoPlay !== false;
     if (startGlobal > 0.01) this.pendingSeekTarget = startGlobal;
-    const readyPromise = this.waitForFirstReady(20000);
-    const seekPromise = this.pendingSeekTarget != null ? this.waitForPendingSeek(this.gen, 20000) : Promise.resolve();
+    const readyPromise = this.waitForFirstReady(60000);
+    const seekPromise = this.pendingSeekTarget != null ? this.waitForPendingSeek(this.gen, 60000) : Promise.resolve();
     this.kickProducer();
     await Promise.all([readyPromise, seekPromise]);
     if (this.disposed || this.unlockIndex != null) return;
@@ -1091,6 +1242,7 @@ export class DramaSeriesEngine {
         // 用户直接触发播放等价于手动重试：清失败态并重新拉起生产循环。
         this.clearFailedError();
         this.bpPaused = false;
+        this.autoRecoverAttempt = 0;
       }
       this.checkBoundary();
       if (this.unlockIndex != null) {
@@ -1211,6 +1363,7 @@ export class DramaSeriesEngine {
   retryProducer(): void {
     if (this.disposed) return;
     this.clearFailedError();
+    this.autoRecoverAttempt = 0;
     if (this.unlockIndex != null) return;
     this.bpPaused = false;
     this.kickProducer();
@@ -1248,6 +1401,7 @@ export class DramaSeriesEngine {
   }
 
   pause(): void {
+    this.autoRecoverPlayIntent = false;
     try {
       this.video.pause();
     } catch {
@@ -1815,6 +1969,8 @@ export class DramaSeriesEngine {
 
   private noteMediaAppended(gen: number): void {
     if (gen !== this.gen || this.disposed) return;
+    // 若 deferred fail 的自动恢复定时器还在等待，append 成功也不能取消它，否则 failedError 会永远留着。
+    if (this.failedError == null) this.resetAutoRecover();
     if (this.pendingSeekTarget != null) {
       this.applyPendingSeek();
     }
@@ -1913,9 +2069,40 @@ export class DramaSeriesEngine {
 
   private fail(error: unknown): void {
     if (this.disposed) return;
+    if (this.autoRecoverTimer != null || this.failureExhausted) return;
     const err = error instanceof Error ? error : new Error(String(error));
     // 进入失败态但不 dispose、不清 cursor/prepared：允许 play()/retryProducer() 从断点重拉。
     this.failedError = err;
+    const plan = planSeriesFailureAutoRetry({
+      error: err,
+      attempt: this.autoRecoverAttempt,
+      maxAttempts: SERIES_AUTO_RECOVER_MAX_ATTEMPTS,
+      disposed: this.disposed,
+      unlockIndex: this.unlockIndex,
+    });
+    if (plan.action === 'retry') {
+      this.autoRecoverAttempt = plan.attempt;
+      this.autoRecoverPlayIntent = this.autoRecoverPlayIntent || (!this.video.paused && !this.video.ended);
+      this.emitState();
+      this.autoRecoverTimer = window.setTimeout(() => {
+        this.autoRecoverTimer = undefined;
+        if (this.disposed || this.unlockIndex != null) return;
+        const playIntent = this.autoRecoverPlayIntent;
+        this.clearFailedError(false);
+        this.bpPaused = false;
+        this.kickProducer();
+        if (playIntent) {
+          try {
+            void this.video.play().catch(() => undefined);
+          } catch {
+            /* ignore */
+          }
+        }
+      }, plan.delayMs);
+      return;
+    }
+    this.failureExhausted = true;
+    this.autoRecoverPlayIntent = false;
     this.rejectReady(err);
     this.rejectSeekWaiters(err);
     this.options.onError?.(err);
@@ -2016,6 +2203,7 @@ export class DramaSeriesEngine {
     this.hardSeeking = true;
     this.kickRequested = false;
     this.failedError = null;
+    this.resetAutoRecover();
     this.gen += 1;
     syncSeriesPlaybackRate(this.video, this.preferredPlaybackRate());
     const gen = this.gen;
@@ -2048,7 +2236,7 @@ export class DramaSeriesEngine {
     }
     this.cursor = { episodeIndex, localStart: Math.max(0, localStart) };
     this.pendingSeekTarget = targetGlobal;
-    const wait = this.waitForPendingSeek(gen, 20000);
+    const wait = this.waitForPendingSeek(gen, 60000);
     this.hardSeeking = false;
     this.kickProducer();
     try {
@@ -2089,6 +2277,9 @@ export class DramaSeriesEngine {
     if (this.disposed) return;
     this.disposed = true;
     this.gen += 1;
+    this.clearAutoRecoverTimer();
+    this.autoRecoverAttempt = 0;
+    this.autoRecoverPlayIntent = false;
     if (this.tickTimer != null) {
       window.clearInterval(this.tickTimer);
       this.tickTimer = undefined;

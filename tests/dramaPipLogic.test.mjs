@@ -8,6 +8,7 @@ import {
   shouldRenderInPagePip,
   clampPipRect,
   fitPipRectToRatio,
+  hasNativePipBridge,
   inPagePipSizeForViewport,
   isCurrentPipSeq,
   matchPipQuality,
@@ -22,8 +23,10 @@ import {
   shouldApplyVolumeEnvelope,
   shouldEnterInPagePipOnLeave,
   shouldResetInPagePipForSeries,
+  SHELL_READY_EVENT,
   videoPipToggleAction,
   volumeEnvelopeFromState,
+  watchNativePipBridge,
 } from '../src/services/dramaPipLogic.ts';
 import { volumeStateFromStored } from '../src/services/playerVolumeLogic.ts';
 
@@ -256,6 +259,34 @@ test('页内浮窗显示条件：inpage + 有快照即可，播放页上点画�
   assert.equal(shouldRenderInPagePip('main', snap), false);
   assert.equal(shouldRenderInPagePip('native', snap), false);
   assert.equal(shouldRenderInPagePip('main', null), false);
+});
+
+test('补桥事件：初始无 goPipOpen，收到 fanqie-shell-ready 后刷新状态并走桌面壳窗口', () => {
+  const win = new EventTarget();
+  const doc = new EventTarget();
+  const seen = [];
+  const stop = watchNativePipBridge(win, doc, (available) => seen.push(available));
+  assert.deepEqual(seen, [false]);
+  assert.equal(hasNativePipBridge(win), false);
+  // 补桥脚本注入 goPipOpen 并派发事件：状态从无到有，点击入口实时判断走 native-window。
+  win.goPipOpen = () => undefined;
+  win.dispatchEvent(new Event(SHELL_READY_EVENT));
+  assert.equal(seen.at(-1), true);
+  assert.equal(hasNativePipBridge(win), true);
+  const videoWithPip = { requestPictureInPicture: () => undefined, disablePictureInPicture: false };
+  assert.equal(pipEntryModeFor(win, videoWithPip), 'native-window');
+  // focus / visibilitychange 兜底也会重新检查桥状态。
+  win.goPipOpen = undefined;
+  win.dispatchEvent(new Event('focus'));
+  assert.equal(seen.at(-1), false);
+  win.goPipOpen = () => undefined;
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(seen.at(-1), true);
+  // 卸载清理后不再响应事件。
+  const before = seen.length;
+  stop();
+  win.dispatchEvent(new Event(SHELL_READY_EVENT));
+  assert.equal(seen.length, before);
 });
 
 test('画中画入口决策：有 goPipOpen 桥优先桌面壳窗口，否则有原生视频 PiP 能力走 video PiP', () => {

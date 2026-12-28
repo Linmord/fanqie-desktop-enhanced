@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ReloadOutlined, SearchOutlined, SyncOutlined } from '@ant-design/icons';
+import { FireOutlined, ReloadOutlined, SearchOutlined, SyncOutlined, UsergroupAddOutlined } from '@ant-design/icons';
 import { App as AntApp, Checkbox, Dropdown, Popconfirm, type MenuProps } from 'antd';
 import { useBookshelf } from '@/stores/bookshelf';
 import { isDramaJobActive, useDramaDownloads } from '@/stores/dramaDownloads';
@@ -695,23 +695,41 @@ export default function Bookshelf() {
   const shelfHeader = (
     <div className="shelf-header">
       <h1 className="page-title">我的书架</h1>
-      {user ? (
+      <div className="shelf-header-actions">
         <button
-          className="shelf-sync"
-          onClick={() => {
-            shelfFreshAt.current = Date.now();
-            sync();
-          }}
-          disabled={syncing}
+          type="button"
+          className="shelf-circles-entry"
+          onClick={() => nav('/circles')}
         >
-          {syncing ? <InlineLoading inline text="同步中…" /> : <SyncOutlined />}
-          {!syncing && '已与番茄账号同步'}
+          <UsergroupAddOutlined />
+          <span>圈子</span>
         </button>
-      ) : (
-        <button className="shelf-sync" onClick={openLogin}>
-          登录后与番茄小说 App 同步书架
+        <button
+          type="button"
+          className="shelf-circles-entry shelf-community-entry"
+          onClick={() => nav('/community')}
+        >
+          <FireOutlined />
+          <span>社区广场</span>
         </button>
-      )}
+        {user ? (
+          <button
+            className="shelf-sync"
+            onClick={() => {
+              shelfFreshAt.current = Date.now();
+              sync();
+            }}
+            disabled={syncing}
+          >
+            {syncing ? <InlineLoading inline text="同步中…" /> : <SyncOutlined />}
+            {!syncing && '已与番茄账号同步'}
+          </button>
+        ) : (
+          <button className="shelf-sync" onClick={openLogin}>
+            登录后与番茄小说 App 同步书架
+          </button>
+        )}
+      </div>
     </div>
   );
 
@@ -1281,6 +1299,18 @@ export default function Bookshelf() {
     <div>
       {shelfHeader}
       {tabs}
+      <button
+        type="button"
+        className="shelf-community-card"
+        onClick={() => nav('/community')}
+      >
+        <span className="shelf-community-card-icon"><FireOutlined /></span>
+        <span className="shelf-community-card-copy">
+          <strong>社区广场</strong>
+          <span>热议话题 · 书荒推荐 · 书友讨论</span>
+        </span>
+        <span className="shelf-community-card-arrow">进入 →</span>
+      </button>
       {searchBar}
       {!loading && items.length > 0 && (
         <GroupBar

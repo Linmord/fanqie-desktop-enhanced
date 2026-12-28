@@ -5,6 +5,10 @@ import {
   HomeOutlined,
   SearchOutlined,
   BookOutlined,
+  MessageOutlined,
+  CompassOutlined,
+  UsergroupAddOutlined,
+  FireOutlined,
   UserOutlined,
   DesktopOutlined,
   SunOutlined,
@@ -43,6 +47,7 @@ import {
 } from '@/services/recent';
 import { toastError, toastInfo, toastOk } from '@/utils/toast';
 import { imageSrc } from '@/utils/image';
+import { messageCenter, unreadBadgeText } from '@/services/messagesApi';
 
 const appearanceIcon = {
   system: <DesktopOutlined />,
@@ -55,7 +60,11 @@ const navItems = [
   { to: '/search', icon: <SearchOutlined />, label: '搜索' },
   // 历史并进了书架页的选项卡，导航里不再单独占一项
   { to: '/bookshelf', icon: <BookOutlined />, label: '书架' },
+  { to: '/circles', icon: <UsergroupAddOutlined />, label: '圈子' },
   { to: '/downloads', icon: <DownloadOutlined />, label: '下载' },
+  { to: '/messages', icon: <MessageOutlined />, label: '消息' },
+  { to: '/community', icon: <FireOutlined />, label: '社区广场' },
+  { to: '/plaza', icon: <CompassOutlined />, label: '广场' },
 ];
 
 const tabKindLabel: Record<SidebarTabKind, string> = {
@@ -102,6 +111,7 @@ export default function Layout() {
   const [recentOpen, setRecentOpen] = useState(false);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [accountBusy, setAccountBusy] = useState('');
+  const [messageUnread, setMessageUnread] = useState(0);
   const [tabsOpen, setTabsOpen] = useState(
     () => !window.matchMedia('(max-width: 820px)').matches,
   );
@@ -126,6 +136,36 @@ export default function Layout() {
   useEffect(() => {
     if (recentOpen) void refreshHistory();
   }, [recentOpen, refreshHistory, user, currentAccountId]);
+
+  // 消息未读总数：登录后随路由切换与 30s 定时刷新（仅页面可见时），失败静默保留旧值。
+  const loggedIn = Boolean(user);
+  useEffect(() => {
+    if (!ready || !loggedIn) {
+      setMessageUnread(0);
+      return undefined;
+    }
+    let alive = true;
+    const refreshUnread = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void messageCenter()
+        .then((center) => {
+          if (alive) setMessageUnread(center.unread.total);
+        })
+        .catch(() => undefined);
+    };
+    refreshUnread();
+    const timer = window.setInterval(refreshUnread, 30000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshUnread();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [ready, loggedIn, location.pathname, currentAccountId]);
+  const messageUnreadText = unreadBadgeText(messageUnread);
 
   // 宽屏时「打开的标签」是内联列表；跨到窄屏折叠档会变成 fixed 浮层，
   // 收窄瞬间自动收起，避免浮层突然盖住页面。
@@ -328,6 +368,14 @@ export default function Layout() {
             >
               {item.icon}
               <span>{item.label}</span>
+              {item.to === '/messages' && messageUnreadText && (
+                <span
+                  className="sidebar-item-badge"
+                  aria-label={`${messageUnread} 条未读消息`}
+                >
+                  {messageUnreadText}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>

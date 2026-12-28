@@ -21,6 +21,19 @@ const Drama = lazy(() => import('./pages/Drama'));
 const AudioNarrationPage = lazy(() => import('./pages/AudioNarration'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Downloads = lazy(() => import('./pages/Downloads'));
+const Messages = lazy(() => import('./pages/Messages'));
+const Notifications = lazy(() => import('./pages/Messages/Notifications'));
+const Groups = lazy(() => import('./pages/Messages/Groups'));
+const GroupChat = lazy(() => import('./pages/Messages/GroupChat'));
+const Plaza = lazy(() => import('./pages/Plaza'));
+const PostDetail = lazy(() => import('./pages/Plaza/PostDetail'));
+const Community = lazy(() => import('./pages/Community'));
+const CommunityPostDetail = lazy(() => import('./pages/Community/PostDetail'));
+const CommunityTopicDetail = lazy(() => import('./pages/Community/TopicDetail'));
+const CommunityHotSearch = lazy(() => import('./pages/Community/HotSearch'));
+const CommunitySearch = lazy(() => import('./pages/Community/CommunitySearch'));
+const Circles = lazy(() => import('./pages/Circles'));
+const Circle = lazy(() => import('./pages/Circles/Circle'));
 
 function Page({ children }: { children: ReactNode }) {
   return (
@@ -113,6 +126,23 @@ export default function App() {
           <Route path="/book/:id" element={<Page><BookDetail /></Page>} />
           <Route path="/settings" element={<Page><Settings /></Page>} />
           <Route path="/downloads" element={<Page><Downloads /></Page>} />
+          {/* 消息中心（只读浏览） */}
+          <Route path="/messages" element={<Page><Messages /></Page>} />
+          <Route path="/messages/notifications" element={<Page><Notifications /></Page>} />
+          <Route path="/messages/groups" element={<Page><Groups /></Page>} />
+          <Route path="/messages/groups/:conversationId" element={<Page><GroupChat /></Page>} />
+          {/* 社区广场（只读浏览） */}
+          <Route path="/plaza" element={<Page><Plaza /></Page>} />
+          <Route path="/plaza/post/:postId" element={<Page><PostDetail /></Page>} />
+          {/* 社区广场（APP 书架推荐入口，只读浏览） */}
+          <Route path="/community" element={<Page><Community /></Page>} />
+          <Route path="/community/post/:postId" element={<Page><CommunityPostDetail /></Page>} />
+          <Route path="/community/topic/:topicId" element={<Page><CommunityTopicDetail /></Page>} />
+          <Route path="/community/hot-search" element={<Page><CommunityHotSearch /></Page>} />
+          <Route path="/community/search" element={<Page><CommunitySearch /></Page>} />
+          {/* 话题圈 / 圈子（只读浏览） */}
+          <Route path="/circles" element={<Page><Circles /></Page>} />
+          <Route path="/circle/:forumId" element={<Page><Circle /></Page>} />
           {/* 短剧播放页：地址来自首页「短剧」tab 的卡片 */}
           <Route path="/drama/:seriesId" element={<Page><Drama /></Page>} />
         </Route>

@@ -77,12 +77,18 @@ import {
   shouldShowDramaPrewarmBadge,
 } from '@/services/dramaPrewarm';
 import {
+  DRAMA_MAX_FALLBACK_ATTEMPTS,
+  dramaAttemptedQualitiesForVideo,
+  dramaFallbackAttemptKey,
+  dramaMetadataSignature,
   dramaStreamUrl,
   dramaStreamVideoId,
   latchDramaStreamQuality,
+  pickDramaFallbackQuality,
   pickDramaPlaybackQuality,
   pickDramaQuality,
   resolveDramaDownloadQuality,
+  retryDramaFallbackAfterMetadata,
   withDramaAuthToken,
   type DramaStreamChoice,
 } from '@/services/dramaQuality';
@@ -90,11 +96,14 @@ import { taskSpeedText } from '@/services/downloadMetrics';
 import { warmDramaCovers } from '@/services/dramaCoverCache';
 import { coverBackgroundSrc, coverSrc, cssUrlValue } from '@/services/coverCache';
 import {
+  hasNativePipBridge,
   matchPipQuality,
   parsePipTime,
   pipEntryModeFor,
   shouldEnterInPagePipOnLeave,
   videoPipToggleAction,
+  watchNativePipBridge,
+  type PipBridgeEventTarget,
 } from '@/services/dramaPipLogic';
 import {
   DramaMediaController,
@@ -104,6 +113,8 @@ import {
 import {
   DramaSeriesEngine,
   buildSeriesTimeline,
+  locateGlobalTime,
+  planSeriesQualityFallback,
   type SeriesEngineState,
   type SeriesEpisode,
 } from '@/services/dramaSeriesPlayer';
@@ -182,6 +193,11 @@ const GESTURE_LOCK_MS = 550;
 const SWIPE_MIN_PX = 42; // 宽屏触摸门槛；窄屏拖拽见 dramaNarrowMode
 /** 已消费的页内浮窗交棒序号（模块级，页面重新挂载后仍记得，避免同一快照恢复两次）。 */
 let lastRestoredPipSeq = 0;
+
+function hasNativePipBridgeNow(): boolean {
+  return typeof window !== 'undefined'
+    && hasNativePipBridge(window as unknown as { goPipOpen?: unknown });
+}
 
 function bindAudiobookMediaSession() {
   try {
@@ -491,8 +507,16 @@ export default function Drama() {
     if (typeof window === 'undefined' || pipMode) return false;
     return isOfflineDramaQuery(window.location.search);
   }, [pipMode]);
-  const nativePipBridge = typeof window !== 'undefined'
-    && typeof (window as unknown as { goPipOpen?: unknown }).goPipOpen === 'function';
+  const [nativePipBridge, setNativePipBridge] = useState(hasNativePipBridgeNow);
+  // 第二实例可能晚于首渲染才由壳端补桥（fanqie-shell-ready），这里持续同步桥的有无。
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    return watchNativePipBridge(
+      window as unknown as PipBridgeEventTarget & { goPipOpen?: unknown },
+      typeof document !== 'undefined' ? (document as unknown as PipBridgeEventTarget) : null,
+      setNativePipBridge,
+    );
+  }, []);
   const [nativePipActive, setNativePipActive] = useState(false);
   const nativePipActiveRef = useRef(false);
   nativePipActiveRef.current = nativePipActive;
@@ -533,6 +557,7 @@ export default function Drama() {
   const [switching, setSwitching] = useState(false);
   // 首次点开或换源要先下载密文并解密，这期间给个明确提示
   const [preparing, setPreparing] = useState(false);
+  const [seekBuffering, setSeekBuffering] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
   const [episodeIntro, setEpisodeIntro] = useState<{ key: number; index: number; durationMs: number } | null>(null);
   const episodeIntroTimerRef = useRef(0);
@@ -592,6 +617,13 @@ export default function Drama() {
   const seriesEngineSeriesRef = useRef('');
   /** 当前引擎实际在播的清晰度；与 UI 偏好分开跟踪，避免 PiP 中改画质后关窗误判无需重建。 */
   const seriesEngineQualityRef = useRef('');
+  /** 全剧自动恢复用尽后已尝试过的清晰度（按 seriesId 隔离），防止降档/重建循环。 */
+  const seriesFallbackAttemptsRef = useRef<Set<string>>(new Set());
+  const startSeriesModeRef = useRef<((opts?: {
+    startGlobal?: number;
+    quality?: string;
+    autoPlay?: boolean;
+  }) => void) | null>(null);
   /** 全剧原生 PiP 激活期间 PiP 上报的目标清晰度（主窗不提前重启隐藏引擎）。 */
   const pipSeriesQualityRef = useRef<string | null>(null);
   const seriesStateSnapshotRef = useRef<SeriesEngineState | null>(null);
@@ -707,7 +739,14 @@ export default function Drama() {
   // 记录 pendingSeekRef 是否来自 stopSeriesMode({ resumeEpisode: true }) 的续播目标；
   // startSeriesMode 清理旧 pendingSeek 时不能把这个续播目标误清掉。
   const resumeSeekPendingRef = useRef(false);
-  const qualityFallbackRef = useRef('');
+  // 分集模式自动回退：已尝试的 videoId+quality 集合与最近一次失败记录（用于元数据补回后重试）。
+  const fallbackAttemptsRef = useRef<Set<string>>(new Set());
+  const failedEpisodeRef = useRef<{
+    videoId: string;
+    activeQuality: string;
+    signature: string;
+    metadataRetried: boolean;
+  } | null>(null);
   const loadedStreamRef = useRef('');
   // 切集请求序号：后发请求生效，先发但晚回的 dramaPlay 结果直接丢弃。
   const playRequestSeqRef = useRef(0);
@@ -809,9 +848,8 @@ export default function Drama() {
     : [];
   const resolutions = data?.resolutions || [];
   const resolutionKey = resolutions.map((item) => item.label).join('\u0001');
+  const episodeMetadataSignature = dramaMetadataSignature(resolutions, data?.defaultResolution);
   const effectiveQuality = pickDramaPlaybackQuality(resolutions, quality);
-  const fallbackQuality = resolutions.find((item) => item.default)?.label || data?.defaultResolution || '';
-  const fallbackPlaybackQuality = pickDramaPlaybackQuality(resolutions, fallbackQuality) || fallbackQuality;
   const playbackQuality = latchDramaStreamQuality(
     streamChoice,
     data?.videoId || '',
@@ -2140,6 +2178,8 @@ export default function Drama() {
         setError('这一集要解锁才能看');
         return;
       }
+      fallbackAttemptsRef.current.clear();
+      failedEpisodeRef.current = null;
       const fromPip = pipSyncFromPipRef.current;
       if (fromPip) {
         pipSyncFromPipRef.current = false;
@@ -2168,6 +2208,8 @@ export default function Drama() {
       if (!switchBaseDataRef.current) switchBaseDataRef.current = current;
       const lockedQuality = effectiveQuality;
       savedRef.current = null; // 换集不续播，从头放
+      pendingSeekRef.current = null; // 不继承上一集残留的恢复目标
+      resumeSeekPendingRef.current = false;
       setUseBackup(false);
       setPreparing(true);
       setPrewarmReadySource('');
@@ -2250,6 +2292,9 @@ export default function Drama() {
     seriesEngineRef.current = null;
     seriesEngineSeriesRef.current = '';
     seriesEngineQualityRef.current = '';
+    seriesFallbackAttemptsRef.current.clear();
+    fallbackAttemptsRef.current.clear();
+    failedEpisodeRef.current = null;
     seriesActiveRef.current = false;
     seriesStateRef.current = null;
     seriesStateSnapshotRef.current = null;
@@ -2355,6 +2400,40 @@ export default function Drama() {
       setSeriesError('全剧模式初始化失败：播放器未就绪');
       return;
     }
+    const handleEngineFailure = (
+      targetEngine: DramaSeriesEngine,
+      error: unknown,
+      fallbackMessage: string,
+    ) => {
+      const latest = dataRef.current;
+      const activeQuality = seriesEngineQualityRef.current || quality;
+      const seriesKey = latest?.seriesId || targetSeries || 'series';
+      const attemptedQualities = dramaAttemptedQualitiesForVideo(seriesFallbackAttemptsRef.current, seriesKey);
+      const plan = planSeriesQualityFallback({
+        activeQuality,
+        resolutions: latest?.resolutions,
+        attemptedQualities,
+        defaultResolution: latest?.defaultResolution,
+      });
+      for (const failedQuality of plan.attempted) {
+        const key = dramaFallbackAttemptKey(seriesKey, failedQuality);
+        if (key) seriesFallbackAttemptsRef.current.add(key);
+      }
+      const currentState = seriesStateRef.current;
+      const liveTime = Number.isFinite(targetEngine.currentTime) && targetEngine.currentTime > 0
+        ? targetEngine.currentTime
+        : currentState?.globalTime ?? 0;
+      const wasPlaying = currentState ? currentState.playing : !video.paused && !video.ended;
+      if (plan.fallbackQuality) {
+        const restart = startSeriesModeRef.current;
+        if (restart) {
+          // 降档重建引擎：保留全剧全局位置与播放意图，不覆盖用户的清晰度偏好持久化值。
+          restart({ startGlobal: liveTime, quality: plan.fallbackQuality, autoPlay: wasPlaying });
+          return;
+        }
+      }
+      setSeriesError(humanizeError(error as Error, fallbackMessage));
+    };
     const engine: DramaSeriesEngine = new DramaSeriesEngine({
       video,
       episodes,
@@ -2403,7 +2482,7 @@ export default function Drama() {
       },
       onError: (error) => {
         if (seriesEngineRef.current !== engine) return;
-        setSeriesError(humanizeError(error, '全剧播放出错'));
+        handleEngineFailure(engine, error, '全剧播放出错');
       },
       onRecovered: () => {
         if (seriesEngineRef.current !== engine) return;
@@ -2415,9 +2494,10 @@ export default function Drama() {
     void engine.start().catch((error) => {
       if (seriesEngineRef.current !== engine) return;
       if (error && (error as { name?: string }).name === 'AbortError') return;
-      setSeriesError(humanizeError(error as Error, '全剧起播失败'));
+      handleEngineFailure(engine, error, '全剧起播失败');
     });
   }, [mediaController, playbackQuality, effectiveQuality, seriesId, online, persistWatchTarget]);
+  startSeriesModeRef.current = startSeriesMode;
 
   const handleTogglePlayMode = useCallback(() => {
     const next: DramaPlayMode = playMode === 'series' ? 'episode' : 'series';
@@ -2511,7 +2591,8 @@ export default function Drama() {
       goPipClose?: () => unknown;
       goPipIsOpen?: () => unknown;
     };
-    if (!nativePipBridge) return;
+    // 点击时按当前窗口实时判断，别被补桥前的旧闭包锁死。
+    if (typeof bridge.goPipOpen !== 'function') return;
     if (nativePipActiveRef.current) {
       pipCloseByMainPlayRef.current = false;
       if (typeof bridge.goPipIsOpen === 'function') {
@@ -2609,7 +2690,7 @@ export default function Drama() {
       setNativePipActive(false);
       nativePipActiveRef.current = false;
     }
-  }, [data, effectiveQuality, nativePipBridge, pipMode, playbackQuality, portrait, seriesId]);
+  }, [data, effectiveQuality, pipMode, playbackQuality, portrait, seriesId]);
 
   // 画中画窗口上报状态：主窗体据此镜像集数、在关闭时恢复进度。
   pipReportRef.current = () => {
@@ -3049,7 +3130,12 @@ export default function Drama() {
     if (!v || !data) return;
     // 全剧模式的外部 video 由引擎负责 seek/恢复，这里不能按分集逻辑处理全局 currentTime。
     if (seriesActiveRef.current) return;
-    if (pendingSeekRef.current != null) {
+    // 加载/换源期间用户已拖到新目标时，播放器内的 pendingSeekMs 才是最新的；
+    // 旧的换源前进度（pendingSeekRef/savedRef）不得再覆盖它。
+    if (v.hasPendingSeek?.()) {
+      pendingSeekRef.current = null;
+      resumeSeekPendingRef.current = false;
+    } else if (pendingSeekRef.current != null) {
       v.currentTime = pendingSeekRef.current;
       pendingSeekRef.current = null;
       resumeSeekPendingRef.current = false;
@@ -3066,7 +3152,9 @@ export default function Drama() {
     const cur = videoRef.current;
     const curTime = cur?.getVideoElement?.()?.currentTime ?? cur?.currentTime ?? 0;
     if (cur && Number.isFinite(curTime) && pendingSeekRef.current == null) pendingSeekRef.current = curTime;
-    qualityFallbackRef.current = '';
+    fallbackAttemptsRef.current.clear();
+    failedEpisodeRef.current = null;
+    seriesFallbackAttemptsRef.current.clear();
     setVideoError('');
     setStreamChoice({
       videoId: data?.videoId || '',
@@ -3092,7 +3180,7 @@ export default function Drama() {
         : !!(videoRef.current && !videoRef.current.paused);
       // 重启引擎时显式带上播放态：暂停中切清晰度不应自行续播。
       startSeriesMode({ startGlobal: globalTime, quality: next, autoPlay: wasPlaying });
-      if (!pipMode && nativePipBridge) {
+      if (!pipMode && hasNativePipBridgeNow()) {
         (window as unknown as { goPipCommand?: (payload: string) => void }).goPipCommand?.(
           JSON.stringify({ type: 'prefs', quality: next }),
         );
@@ -3100,12 +3188,12 @@ export default function Drama() {
       return;
     }
     // 同步给独立画中画窗口：它那边同集换源并 seek 回当前进度。
-    if (!pipMode && nativePipBridge) {
+    if (!pipMode && hasNativePipBridgeNow()) {
       (window as unknown as { goPipCommand?: (payload: string) => void }).goPipCommand?.(
         JSON.stringify({ type: 'prefs', quality: next }),
       );
     }
-  }, [data?.videoId, resolutions, pipMode, nativePipBridge, startSeriesMode]);
+  }, [data?.videoId, resolutions, pipMode, startSeriesMode]);
 
   // 进度每 3 秒落一次盘，别给 localStorage 添麻烦。
   // 同时按实际播放墙钟累计观看时长，发送评论时回传 watch_duration。
@@ -3189,6 +3277,7 @@ export default function Drama() {
     }
     loadedStreamRef.current = videoSrc;
     setPreparing(true);
+    setSeekBuffering(false);
     setVideoError('');
     mediaController.setSource(videoSrc);
     try {
@@ -3839,37 +3928,95 @@ export default function Drama() {
     if (v) persistWatch(v.currentTime, true);
   };
 
+  const applyEpisodeFallback = useCallback((videoId: string, nextQuality: string) => {
+    if (!videoId || !nextQuality) return;
+    if (dataRef.current?.videoId !== videoId) return;
+    failedEpisodeRef.current = null;
+    pendingSeekRef.current = mediaController.currentTime;
+    setUseBackup(false);
+    setVideoError('');
+    // 只在这集播放失败时降档；streamChoice 锁定当前集，不触发切集重拉元数据。
+    setStreamChoice({ videoId, quality: nextQuality });
+    setQuality(nextQuality);
+    setPreparing(true);
+  }, [mediaController]);
+
   const onMediaError = () => {
     if (!data) return;
     if (seriesActiveRef.current) return;
+    // 旧片源迟到的 error 事件不能干扰刚切到的新片源。
+    if (loadedStreamRef.current && loadedStreamRef.current !== videoSrc) return;
     if (!useBackup && data.backupUrl) {
       pendingSeekRef.current = mediaController.currentTime;
       setUseBackup(true);
       setPreparing(true);
       return;
     }
+    const videoId = data.videoId;
     const activeQuality = playbackQuality || effectiveQuality;
-    if (
-      activeQuality && fallbackPlaybackQuality &&
-      activeQuality.toLowerCase() !== fallbackPlaybackQuality.toLowerCase() &&
-      qualityFallbackRef.current !== data.videoId
-    ) {
-      qualityFallbackRef.current = data.videoId;
-      pendingSeekRef.current = mediaController.currentTime;
-      // 只在这集播放失败时降档，不覆盖用户的清晰度偏好。
-      setStreamChoice({ videoId: data.videoId, quality: fallbackPlaybackQuality });
-      setQuality(fallbackQuality);
-      setPreparing(true);
+    const failedKey = dramaFallbackAttemptKey(videoId, activeQuality);
+    if (!failedKey) {
+      setPreparing(false);
+      setVideoError('这一集播放失败，请稍后重试或切换清晰度');
       return;
     }
+    const attempts = fallbackAttemptsRef.current;
+    if (attempts.has(failedKey)) {
+      setPreparing(false);
+      setVideoError('这一集播放失败，请稍后重试或切换清晰度');
+      return;
+    }
+    attempts.add(failedKey);
+    const tried = dramaAttemptedQualitiesForVideo(attempts, videoId);
+    const fallback = tried.length <= DRAMA_MAX_FALLBACK_ATTEMPTS
+      ? pickDramaFallbackQuality(resolutions, activeQuality, {
+        attempted: tried,
+        defaultResolution: data.defaultResolution,
+      })
+      : '';
+    if (fallback && fallback.toLowerCase() !== activeQuality.toLowerCase()) {
+      applyEpisodeFallback(videoId, fallback);
+      return;
+    }
+    // 记下本次失败时的元数据签名：若随后 dramaPlay 合并到新元数据（含新 default），
+    // 由下方 effect 自动重试一次可用回退档。
+    failedEpisodeRef.current = {
+      videoId,
+      activeQuality,
+      signature: dramaMetadataSignature(resolutions, data.defaultResolution),
+      metadataRetried: false,
+    };
     setPreparing(false);
     setVideoError('这一集播放失败，请稍后重试或切换清晰度');
   };
 
   useEffect(() => {
+    if (!data || seriesActiveRef.current) return;
+    const failed = failedEpisodeRef.current;
+    if (!failed) return;
+    const currentSignature = dramaMetadataSignature(data.resolutions, data.defaultResolution);
+    if (currentSignature === failed.signature) return;
+    const candidate = retryDramaFallbackAfterMetadata({
+      failedVideoId: failed.videoId,
+      currentVideoId: data.videoId,
+      activeQuality: failed.activeQuality,
+      attempted: fallbackAttemptsRef.current,
+      failedSignature: failed.signature,
+      resolutions: data.resolutions,
+      defaultResolution: data.defaultResolution,
+      metadataRetried: failed.metadataRetried,
+    });
+    failed.metadataRetried = true;
+    if (candidate) applyEpisodeFallback(failed.videoId, candidate);
+  }, [data, episodeMetadataSignature, applyEpisodeFallback]);
+
+  useEffect(() => {
     mediaController.setHandlers({
       onTranscodeProgress: (percent) => {
         setWasmProgress(percent != null ? Math.max(0, Math.min(100, Math.round(percent))) : null);
+      },
+      onSeekBuffering: (buffering) => {
+        setSeekBuffering(buffering);
       },
       onLoadedMetadata: () => {
         onLoadedMetadata();
@@ -4316,6 +4463,11 @@ export default function Drama() {
     ? Math.round(wasmProgress)
     : prepProgress ? Math.round(prepProgress.percent) : null;
   const prepLabel = (() => {
+    if (seekBuffering) {
+      return prepPercent != null && prepPercent > 0
+        ? `正在加载目标位置 ${prepPercent}%`
+        : '正在加载目标位置…';
+    }
     if (switching) return '换集中…';
     if (wasmProgress != null) {
       return `正在优化这一集${prepPercent != null ? ` ${prepPercent}%` : ''}（仅首次）`;
@@ -4335,9 +4487,9 @@ export default function Drama() {
         return '正在准备这一集…';
     }
   })();
-  const prepValue = !switching && wasmProgress != null
+  const prepValue = (!switching || seekBuffering) && wasmProgress != null
     ? wasmProgress / 100
-    : !switching
+    : (!switching || seekBuffering)
       && prepProgress
       && prepProgress.stage !== 'idle'
       && prepProgress.stage !== 'queued'
@@ -5077,6 +5229,7 @@ export default function Drama() {
                         className="drama-series-unlock-btn primary"
                         onClick={() => {
                           setSeriesError('');
+                          seriesFallbackAttemptsRef.current.clear();
                           const engine = seriesEngineRef.current;
                           if (!engine) return;
                           engine.retryProducer();
@@ -5138,6 +5291,21 @@ export default function Drama() {
                   if (!engine) return;
                   void engine.seekGlobal(sec).catch((err) => setSeriesError(humanizeError(err as Error, '全剧跳转失败')));
                 }}
+                seekPreviewResolve={(sec) => {
+                  const qualityLabel = playbackQuality || effectiveQuality || data.defaultResolution || '';
+                  if (seriesActiveRef.current) {
+                    const engine = seriesEngineRef.current;
+                    if (!engine) return null;
+                    const episodes = engine.episodes;
+                    const loc = locateGlobalTime({ episodes, totalDuration: engine.totalDuration }, sec);
+                    const episode = episodes[loc.episodeIndex];
+                    if (!episode) return null;
+                    return { videoId: episode.videoId, quality: qualityLabel, localTime: loc.localTime };
+                  }
+                  if (!data.videoId) return null;
+                  return { videoId: data.videoId, quality: qualityLabel, localTime: sec };
+                }}
+                seekPreviewOnline={online}
                 playMode={playMode}
                 onTogglePlayMode={handleTogglePlayMode}
                 onPlayingChange={setPlayingNow}
@@ -5171,19 +5339,19 @@ export default function Drama() {
                 onToggleRightSide={isFullscreen ? () => setFullRightVisible((value) => !value) : undefined}
                 pipActive={nativePipBridge ? nativePipActive : (videoPipActive || pipModeState === 'inpage')}
                 pipOwnsPlayback={nativePipBridge ? nativePipActive : pipModeState === 'inpage'}
-                onTogglePip={nativePipBridge ? toggleNativePip : toggleBrowserPip}
+                onTogglePip={() => (hasNativePipBridgeNow() ? toggleNativePip() : toggleBrowserPip())}
                 onPlaybackPrefsChange={nativePipBridge && nativePipActive ? (patch) => {
                   (window as unknown as { goPipCommand?: (payload: string) => void }).goPipCommand?.(
                     JSON.stringify({ type: 'prefs', ...patch }),
                   );
                 } : undefined}
               />
-              {!playingNow && !switching && !preparing && (
+              {!playingNow && !switching && !preparing && !seekBuffering && (
                 <div className="drama-mobile-bigplay" aria-hidden="true">
                   <PlayTriangleIcon />
                 </div>
               )}
-              {(switching || preparing) && showLoading && (
+              {(seekBuffering || ((switching || preparing) && showLoading)) && (
                 <div className="drama-player-mask">
                   <div className="drama-prep" role="status" aria-live="polite">
                     <InlineLoading inline text={prepLabel} className="drama-prep-loading" />

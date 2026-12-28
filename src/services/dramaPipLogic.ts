@@ -271,6 +271,41 @@ export function shouldRenderInPagePip(mode: PipMode, snapshot: DramaPipSnapshot 
   return mode === 'inpage' && snapshot != null;
 }
 
+/** 桌面壳补桥完成后派发的事件名（见 cmd/fanqie-app/fullscreen.go 的 shellBridgeRecoveryJS）。 */
+export const SHELL_READY_EVENT = 'fanqie-shell-ready';
+
+/** 当前窗口是否已具备桌面壳主窗口的画中画桥（补桥脚本可能晚于首渲染注入）。 */
+export function hasNativePipBridge(win: { goPipOpen?: unknown } | null | undefined): boolean {
+  return !!win && typeof win.goPipOpen === 'function';
+}
+
+export interface PipBridgeEventTarget {
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
+
+/**
+ * 监听桌面壳补桥事件以及 focus / visibilitychange 兜底，桥从无到有时通知调用方刷新状态。
+ * 返回清理函数，组件卸载时移除全部监听。
+ */
+export function watchNativePipBridge(
+  win: (PipBridgeEventTarget & { goPipOpen?: unknown }) | null | undefined,
+  doc: PipBridgeEventTarget | null | undefined,
+  onChange: (available: boolean) => void,
+): () => void {
+  if (!win) return () => {};
+  const sync = () => onChange(hasNativePipBridge(win));
+  sync();
+  win.addEventListener(SHELL_READY_EVENT, sync);
+  win.addEventListener('focus', sync);
+  doc?.addEventListener('visibilitychange', sync);
+  return () => {
+    win.removeEventListener(SHELL_READY_EVENT, sync);
+    win.removeEventListener('focus', sync);
+    doc?.removeEventListener('visibilitychange', sync);
+  };
+}
+
 /** 浏览器模式点画中画走哪条路：有 Go 桥优先桌面壳无边框窗口；否则有原生视频 PiP 能力就用 video PiP。 */
 export type PipEntryMode = 'native-window' | 'video' | 'none';
 
@@ -279,7 +314,7 @@ export function pipEntryModeFor(
   video: { requestPictureInPicture?: unknown; disablePictureInPicture?: boolean } | null | undefined,
 ): PipEntryMode {
   if (!win) return 'none';
-  if (typeof win.goPipOpen === 'function') return 'native-window';
+  if (hasNativePipBridge(win)) return 'native-window';
   if (
     video
     && typeof video.requestPictureInPicture === 'function'
