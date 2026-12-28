@@ -3076,3 +3076,32 @@
 .cm-link-cards .pl-forum-card { width: 100%; text-align: left; color: inherit; }
 .cm-link-cards .pl-forum-card:disabled,
 .cm-topic-hero .pl-forum-card:disabled { cursor: default; opacity: 1; }
+/* Round 2 fix: 搜索/话题卡封面固定 4:3，图片填满，无封面用文字卡 */
+.cm-group-hero {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: #1a2028;
+}
+.cm-group-hero-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+}
+.cm-group-hero > .pl-text-cover,
+.cm-group-hero .pl-text-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+}
+.cm-group-hero .pl-text-cover-inner {
+  min-height: 0;
+}
+.cm-card-search-topic .cm-group-hero {
+  aspect-ratio: 4 / 3;
+}

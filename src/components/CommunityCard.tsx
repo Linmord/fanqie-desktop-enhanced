@@ -4,6 +4,7 @@ import NameAvatar from '@/components/NameAvatar';
 import SafeImage from '@/components/SafeImage';
 import { textCover } from '@/services/messagesApi';
 import {
+  cleanCommunityText,
   formatCommunityCount,
   type CommunityCard as CommunityCardData,
 } from '@/services/communityApi';
@@ -55,11 +56,11 @@ function HighlightText({ text, query }: { text: string; query?: string }) {
 }
 
 function topicPostCount(item: CommunityCardData): number {
-  return item.postCount > 0 ? item.postCount : item.replyCount;
+  return item.postCount > 0 ? item.postCount : 0;
 }
 
 function topicDiscussCount(item: CommunityCardData): number {
-  return item.discussCount > 0 ? item.discussCount : item.replyCount;
+  return item.discussCount > 0 ? item.discussCount : 0;
 }
 
 /**
@@ -86,14 +87,16 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
       || item.images[0]
       || item.books.find((book) => book.cover)?.cover
       || '';
-    const title = item.title || item.text || item.books[0]?.title || '';
-    const desc = item.title && item.text && item.text !== item.title ? item.text : '';
+    const text = cleanCommunityText(item.text);
+    const title = item.title || text || item.books[0]?.title || '';
+    const desc = item.title && text && text !== item.title ? text : '';
     const tags = item.tags.slice(0, 2);
     const listedBooks = item.books.slice(0, 3);
     const searchTopic = searchMode && isTopic;
     const posts = topicPostCount(item);
     const discuss = topicDiscussCount(item);
-    const hasFooter = !!(item.authorName || posts > 0 || discuss > 0 || item.diggCount > 0);
+    const showDiscuss = discuss > 0 && discuss !== posts;
+    const hasFooter = !!(item.authorName || posts > 0 || showDiscuss || item.diggCount > 0);
     const badge = isTopic ? '话题' : '书单';
     return (
       <article
@@ -147,12 +150,12 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
             </ul>
           )}
           {searchTopic ? (
-            (posts > 0 || discuss > 0) && (
+            (posts > 0 || showDiscuss) && (
               <footer className="pl-post-meta">
                 <span className="cm-topic-search-stats">
                   {posts > 0 && <span>{formatCommunityCount(posts)}个帖子</span>}
-                  {posts > 0 && discuss > 0 && <span className="cm-dot">·</span>}
-                  {discuss > 0 && <span>{formatCommunityCount(discuss)}人讨论</span>}
+                  {posts > 0 && showDiscuss && <span className="cm-dot">·</span>}
+                  {showDiscuss && <span>{formatCommunityCount(discuss)}人讨论</span>}
                 </span>
               </footer>
             )
@@ -166,7 +169,7 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
               ) : <span className="cm-meta-spacer" />}
               <span className="pl-post-engage">
                 {posts > 0 && <span className="cm-topic-posts">{formatCommunityCount(posts)}条推书帖</span>}
-                {discuss > 0 && posts <= 0 && (
+                {showDiscuss && posts <= 0 && (
                   <span aria-label={`讨论 ${discuss}`}><MessageOutlined /> {formatCommunityCount(discuss)}</span>
                 )}
                 {item.diggCount > 0 && (
@@ -184,6 +187,7 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
     const image = item.cover || item.images[0] || '';
     const title = item.title || item.forumTitle || '';
     const hasStats = item.diggCount > 0 || item.replyCount > 0;
+    const text = cleanCommunityText(item.text);
     return (
       <article
         className={`pl-card cm-card cm-card-forum${canOpen ? ' clickable' : ''}`}
@@ -213,7 +217,7 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
               <HighlightText text={title} query={searchMode ? highlight : undefined} />
             </h2>
           )}
-          {item.text && <p className="cm-desc">{item.text}</p>}
+          {text && <p className="cm-desc">{text}</p>}
           {(item.authorName || hasStats) && (
             <footer className="pl-post-meta">
               {item.authorName ? (
@@ -242,7 +246,7 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
   // post
   const image = item.images[0] || item.cover;
   const title = item.title.trim();
-  const text = item.text.trim();
+  const text = cleanCommunityText(item.text);
   const displayTitle = title || text;
   const excerpt = title && text && text !== title ? text : '';
   const tags = item.tags.slice(0, 3);

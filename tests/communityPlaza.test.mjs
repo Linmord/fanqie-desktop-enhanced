@@ -8,6 +8,7 @@ import {
   appendCommunityFeedPage,
   appendCommunityTopicFeedPage,
   buildTopicRichContent,
+  cleanCommunityText,
   COMMUNITY_HOT_SEARCH_PATH,
   COMMUNITY_SEARCH_PATH,
   communityFeed,
@@ -1129,4 +1130,47 @@ test('搜索卡映射：topic 统计、空值隐藏与卡片内容最终防线',
   const hotPage = read('src/pages/Community/HotSearch.tsx');
   assert.ok(!hotPage.includes('社区热搜榜接口待确认，接入真实数据后显示'));
   assert.ok(!hotPage.includes('榜单词来自番茄热搜'));
+});
+
+test('搜索 topic 卡：空 JSON 文本过滤、封面固定比例、帖子/讨论统计不兜底', () => {
+  assert.equal(cleanCommunityText('{"materials":[],"skeleton":{"data":"","type":"html"}}'), '');
+  assert.equal(cleanCommunityText('  {"skeleton":{"data":"","type":"html"},"materials":[]}  '), '');
+  assert.equal(cleanCommunityText('{"materials":[{"type":"img"}],"skeleton":{"data":"<div></div>","type":"html"}}'), '');
+  assert.equal(cleanCommunityText('真实的帖子摘要'), '真实的帖子摘要');
+  assert.equal(cleanCommunityText(''), '');
+
+  const topic = normalizeCommunityCard({
+    type: 'topic',
+    topicId: '7684645444282024473',
+    title: '求推荐震撼人心的神作',
+    text: '{"materials":[],"skeleton":{"data":"","type":"html"}}',
+    cover: 'https://img.example.test/topic.jpg',
+    postCount: 1187,
+    replyCount: 1187,
+  });
+  assert.equal(topic.type, 'topic');
+  assert.equal(topic.text, '');
+  assert.equal(topic.postCount, 1187);
+  assert.equal(topic.discussCount, 0);
+  assert.equal(topic.replyCount, 1187);
+
+  const withDiscuss = normalizeCommunityCard({
+    type: 'topic',
+    topicId: '7684645444282024474',
+    title: '有讨论的话题',
+    postCount: 20,
+    discussCount: 5,
+  });
+  assert.equal(withDiscuss.postCount, 20);
+  assert.equal(withDiscuss.discussCount, 5);
+
+  const cardSource = read('src/components/CommunityCard.tsx');
+  assert.match(cardSource, /function topicPostCount[\s\S]*?item\.postCount > 0 \? item\.postCount : 0/);
+  assert.match(cardSource, /function topicDiscussCount[\s\S]*?item\.discussCount > 0 \? item\.discussCount : 0/);
+  assert.match(cardSource, /discuss !== posts/);
+  assert.match(cardSource, /cleanCommunityText/);
+
+  const css = read('src/styles/community.css');
+  assert.match(css, /\.cm-group-hero[\s\S]*?aspect-ratio: 4 \/ 3/);
+  assert.match(css, /\.cm-group-hero-img[\s\S]*?height: 100%[\s\S]*?object-fit: cover/);
 });

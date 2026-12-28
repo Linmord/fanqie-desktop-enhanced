@@ -737,6 +737,32 @@ function normalizeCardType(value: unknown): CommunityCardType {
   return 'post';
 }
 
+/** 社区卡片 text/desc 清洗：隐藏空的 topic JSON（{"materials":[],"skeleton":{"data":"","type":"html"}} 等），不展示原始 JSON */
+export function cleanCommunityText(value: unknown): string {
+  const text = toText(value).trim();
+  if (!text) return '';
+  const compact = text.replace(/\s+/g, '');
+  if (compact.startsWith('{"materials"') || compact.startsWith('{"skeleton"')) {
+    try {
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') {
+        const materials = Array.isArray(parsed.materials) ? parsed.materials : [];
+        const skeleton = parsed.skeleton;
+        const data = skeleton && typeof skeleton === 'object'
+          ? toText((skeleton as Record<string, unknown>).data).trim()
+          : '';
+        // 结构化话题内容不直接作为卡片摘要展示；空 skeleton / 空 materials 一律隐藏
+        if (!materials.length && !data) return '';
+        return '';
+      }
+    } catch {
+      return '';
+    }
+    return '';
+  }
+  return text;
+}
+
 export function normalizeCommunityCard(raw: unknown): CommunityCard | null {
   const src = asRecord(raw);
   if (Object.keys(src).length === 0) return null;
@@ -750,7 +776,7 @@ export function normalizeCommunityCard(raw: unknown): CommunityCard | null {
   const forumTitle = pickText(src, ['forumTitle', 'forum_title', 'forumName', 'forum_name']);
   const title = pickText(src, ['title', 'name', 'booklistName', 'booklist_name', 'topicTitle', 'topic_title'])
     || (type === 'forum' ? forumTitle : '');
-  const text = pickText(src, ['text', 'abstract', 'summary', 'content', 'desc', 'description']);
+  const text = cleanCommunityText(pickText(src, ['text', 'abstract', 'summary', 'content', 'desc', 'description']));
   const cover = cleanMediaUrl(pickAny(src, [
     'cover', 'coverUrl', 'cover_url', 'topicCover', 'topic_cover', 'image', 'thumb',
   ]));
@@ -775,7 +801,7 @@ export function normalizeCommunityCard(raw: unknown): CommunityCard | null {
     diggCount: toCount(pickAny(src, ['diggCount', 'digg_count', 'likeCount', 'like_count'])),
     collectCount: toCount(pickAny(src, ['collectCount', 'collect_count', 'favoriteCount', 'favorite_count'])),
     postCount: toCount(pickAny(src, ['postCount', 'post_count', 'topicPostCount', 'topic_post_count'])),
-    discussCount: toCount(pickAny(src, ['discussCount', 'discuss_count', 'commentCount', 'comment_count', 'replyCount', 'reply_count'])),
+    discussCount: toCount(pickAny(src, ['discussCount', 'discuss_count', 'commentCount', 'comment_count'])),
     time: toCount(pickAny(src, ['time', 'createTime', 'create_time', 'publishTime', 'publish_time'])),
     tags: normalizeTags(pickAny(src, ['tags', 'topicTags', 'topic_tags'])),
     books,
