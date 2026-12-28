@@ -39,15 +39,10 @@ function safeDecode(value: string): string {
   }
 }
 
-function postTypeLabel(postType: string): string {
-  const text = String(postType || '').trim();
-  if (!text) return '社区作者';
-  const lower = text.toLowerCase();
-  if (lower.includes('book') || lower.includes('recommend')) return '推书帖';
-  if (lower.includes('talk') || lower.includes('discuss')) return '讨论帖';
-  if (lower.includes('create') || lower.includes('creation')) return '创作帖';
-  if (/^\d+$/.test(text)) return '社区作者';
-  return text.slice(0, 8);
+function textParagraphs(post: CommunityPost): string[] {
+  const source = (post.text || post.pureContent || '').trim();
+  if (!source) return [];
+  return source.split(/\n+/).map((line) => line.trim()).filter(Boolean);
 }
 
 /** 受约束的帖子图集：单图限高 contain；2 图两列；3+ 三列网格；最多 9 张，可点开放大 */
@@ -157,8 +152,6 @@ function BookSection({ books }: { books: CommunityPost['books'] }) {
         {books.map((book, index) => {
           const clickable = !!book.id;
           const meta = formatBookMeta(book);
-          const metaText = [meta.category, meta.status].filter(Boolean).join(' · ');
-          const hasMeta = !!(meta.scoreText || metaText || meta.readCountText);
           return (
             <article
               className={`cm-book-card${clickable ? ' clickable' : ''}`}
@@ -185,18 +178,13 @@ function BookSection({ books }: { books: CommunityPost['books'] }) {
               </span>
               <span className="cm-book-copy">
                 <strong className="cm-book-title">{book.title || '未命名书籍'}</strong>
-                {book.author && <span className="cm-book-author">{book.author}</span>}
-                {hasMeta && (
-                  <span className="cm-book-meta">
-                    {meta.scoreText && (
-                      <span className="cm-book-score"><StarOutlined /> {meta.scoreText}</span>
-                    )}
-                    {metaText && <span>{metaText}</span>}
-                    {meta.readCountText && <span>{meta.readCountText}</span>}
-                  </span>
-                )}
-                {book.abstract && <span className="cm-book-abstract">{book.abstract}</span>}
+                <span className="cm-book-meta">
+                  {[meta.category, meta.status, meta.readCountText].filter(Boolean).join(' · ')}
+                </span>
               </span>
+              {meta.scoreText && (
+                <span className="cm-book-score">{meta.scoreText}分</span>
+              )}
             </article>
           );
         })}
@@ -321,7 +309,6 @@ export default function CommunityPostDetail() {
     <div className="mp-page pl-page pl-detail-page cm-detail-page">
       <SubpageHeader
         title="帖子详情"
-        subtitle="当前仅支持浏览，不支持点赞/评论/发帖"
         onBack={goBack}
       />
 
@@ -344,23 +331,32 @@ export default function CommunityPostDetail() {
               <NameAvatar name={post.authorName} src={post.authorAvatar} size={40} />
               <div className="pl-detail-author">
                 <strong>{post.authorName || '社区用户'}</strong>
-                <span className="pl-detail-author-tag">{postTypeLabel(post.postType)}</span>
+                {post.time > 0 && (
+                  <time className="cm-post-time">{formatRelativeTime(post.time)}</time>
+                )}
               </div>
-              {post.time > 0 && (
-                <time className="cm-post-time">{formatRelativeTime(post.time)}</time>
-              )}
+              <button
+                type="button"
+                className="cm-follow-btn"
+                disabled
+                title="关注功能暂未开放"
+              >
+                + 关注
+              </button>
             </header>
 
             <div className="pl-detail-body">
               <div className="cm-title-row">
                 {post.title && <h1 className="pl-detail-title">{post.title}</h1>}
-                <span className="cm-collect-badge" aria-label={`收藏 ${post.collectCount}`}>
-                  <StarOutlined /> {formatCommunityCount(post.collectCount)} 收藏
-                </span>
+                {post.collectCount > 0 && (
+                  <span className="cm-collect-badge" aria-label={`收藏 ${post.collectCount}`}>
+                    <StarOutlined /> {formatCommunityCount(post.collectCount)} 收藏
+                  </span>
+                )}
               </div>
-              {(post.text || post.pureContent) && (
-                <p className="pl-detail-text">{post.text || post.pureContent}</p>
-              )}
+              {textParagraphs(post).map((paragraph, index) => (
+                <p className="pl-detail-text" key={index}>{paragraph}</p>
+              ))}
 
               <ImageGallery images={post.images} />
 
@@ -371,6 +367,8 @@ export default function CommunityPostDetail() {
                   ))}
                 </div>
               )}
+
+              <BookSection books={post.books} />
 
               {(post.topic || post.forum) && (
                 <div className="cm-link-cards">
@@ -455,11 +453,11 @@ export default function CommunityPostDetail() {
             </div>
           </article>
 
-          <BookSection books={post.books} />
-
           <section className="pl-comments cm-comments" aria-label="评论">
             <div className="pl-comments-head">
-              <h2 className="pl-comments-title">全部评论 <span>{formatCommunityCount(commentTotal)}</span></h2>
+              <h2 className="pl-comments-title">
+                全部评论{commentTotal > 0 ? ` ${formatCommunityCount(commentTotal)}` : ''}
+              </h2>
             </div>
 
             {!comments || comments.items.length === 0 ? (

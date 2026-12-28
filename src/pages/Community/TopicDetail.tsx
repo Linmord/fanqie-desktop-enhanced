@@ -204,17 +204,16 @@ export default function CommunityTopicDetail() {
     forum.discussionCount > 0 ? `${formatCommunityCount(forum.discussionCount)} 讨论` : '',
     forum.updatedAt > 0 ? `${formatRelativeTime(forum.updatedAt)}更新` : '',
   ].filter(Boolean).join(' · ') : '';
+  const discussCount = feed?.total && feed.total > 0 ? feed.total : (topic?.commentCount || 0);
   const topicStats = topic ? [
-    topic.commentCount > 0 ? `${formatCommunityCount(topic.commentCount)} 讨论` : '',
-    topic.postCount > 0 ? `${formatCommunityCount(topic.postCount)} 帖子` : '',
-    topic.diggCount > 0 ? `${formatCommunityCount(topic.diggCount)} 热度` : '',
+    discussCount > 0 ? `${formatCommunityCount(discussCount)} 讨论` : '',
+    topic.postCount > 0 && topic.postCount !== discussCount ? `${formatCommunityCount(topic.postCount)} 帖子` : '',
   ].filter(Boolean) : [];
 
   return (
     <div className="mp-page pl-page cm-topic-page">
       <SubpageHeader
-        title={topic?.title || '话题详情'}
-        subtitle="当前仅支持浏览，不支持发帖、评论或点赞"
+        title="话题详情"
         onBack={goBack}
       />
 

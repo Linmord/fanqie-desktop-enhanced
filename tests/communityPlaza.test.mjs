@@ -31,6 +31,8 @@ import {
   formatBookMeta,
   formatCommunityCount,
   formatHotSearchStats,
+  hotTopicSearchQuery,
+  isCommunityHotSearch,
   normalizeBookCard,
   normalizeCommunityCard,
   normalizeCommunityFeed,
@@ -804,9 +806,12 @@ test('路由与入口接线：/community 五个路由、侧栏与书架入口存
   assert.match(bookshelf, /nav\('\/community'\)/);
 
   const hotPage = read('src/pages/Community/HotSearch.tsx');
-  assert.match(hotPage, /社区热搜榜接口待确认，接入真实数据后显示/);
+  assert.match(hotPage, /isCommunityHotSearch/);
+  assert.match(hotPage, /社区热搜榜暂不可用/);
   const postPage = read('src/pages/Community/PostDetail.tsx');
-  assert.match(postPage, /当前仅支持浏览，不支持点赞\/评论\/发帖/);
+  assert.match(postPage, /cm-follow-btn/);
+  assert.ok(!postPage.includes('社区作者'));
+  assert.ok(!postPage.includes('当前仅支持浏览，不支持点赞/评论/发帖'));
   const indexPage = read('src/pages/Community/index.tsx');
   assert.match(indexPage, /搜索社区内容/);
   assert.match(indexPage, /communitySearchPath\(query\)/);
@@ -838,7 +843,6 @@ test('路由与入口接线：/community 五个路由、侧栏与书架入口存
 
   assert.match(hotPage, /formatHotSearchStats/);
   assert.match(hotPage, /communitySearchPath/);
-  assert.match(hotPage, /榜单词来自番茄热搜/);
   assert.ok(!hotPage.includes('pl-readonly-note'));
   assert.ok(!hotPage.includes('cm-hotsearch-head'));
 });
@@ -1027,4 +1031,102 @@ test('热搜字段：isHot/label 归一化，空统计隐藏且不伪造', () =>
   assert.equal(formatHotSearchStats(hot.items[1]).hasStats, true);
   assert.equal(formatHotSearchStats(hot.items[1]).discussText, '32 讨论');
   assert.equal(normalizeCommunityHotSearch({ available: false }).available, false);
+});
+
+test('热议话题跳搜索：解析 directQueryWord，缺失时回退标题', () => {
+  assert.equal(
+    hotTopicSearchQuery({
+      title: '我的年度故事有点东西',
+      label: '',
+      url: 'dragon1967://search?source=55&directQueryWord=%E6%88%91%E7%9A%84%E5%B9%B4%E5%BA%A6%E6%95%85%E4%BA%8B%E6%9C%89%E7%82%B9%E4%B8%9C%E8%A5%BF&directTabType=4',
+    }),
+    '我的年度故事有点东西',
+  );
+  assert.equal(
+    hotTopicSearchQuery({ title: '你的镇架之书', label: '', url: 'dragon1967://search?directQueryWord=%E4%BD%A0%E7%9A%84%E9%95%87%E6%9E%B6%E4%B9%8B%E4%B9%A6' }),
+    '你的镇架之书',
+  );
+  assert.equal(hotTopicSearchQuery({ title: '回退标题', label: '', url: 'dragon1967://search?source=55' }), '回退标题');
+});
+
+test('社区热搜真假榜判断：泛书榜单 / 无热度讨论数据不当作社区榜', () => {
+  assert.equal(isCommunityHotSearch(normalizeCommunityHotSearch({ available: false })), false);
+  assert.equal(isCommunityHotSearch(null), false);
+  const generic = normalizeCommunityHotSearch({
+    available: true,
+    kind: 'book',
+    items: [{ rank: 1, title: '绝世武魂', heatValue: '100万', discussCount: 100 }],
+  });
+  assert.equal(isCommunityHotSearch(generic), false);
+  const noStats = normalizeCommunityHotSearch({
+    available: true,
+    items: [{ rank: 1, title: '2020我的番茄阅读故事' }],
+  });
+  assert.equal(isCommunityHotSearch(noStats), false);
+  const real = normalizeCommunityHotSearch({
+    available: true,
+    kind: 'community',
+    updateDate: '2026-12-28',
+    items: [
+      { rank: 1, title: '我的年度故事', heatValue: '102.7万', discussCount: 8463, isOfficial: true, description: '解锁年度报告' },
+    ],
+  });
+  assert.equal(isCommunityHotSearch(real), true);
+  assert.equal(real.items[0].description, '解锁年度报告');
+  assert.equal(real.kind, 'community');
+  assert.equal(real.updateDate, '2026-12-28');
+});
+
+test('搜索卡映射：topic 统计、空值隐藏与卡片内容最终防线', () => {
+  const topic = normalizeCommunityCard({
+    type: 'topic',
+    topicId: '7684645444282024473',
+    title: '求推荐震撼人心的神作',
+    cover: 'https://img.example.test/topic.jpg',
+    postCount: 31547,
+    discussCount: 12000,
+    replyCount: 99,
+  });
+  assert.equal(topic.type, 'topic');
+  assert.equal(topic.id, '7684645444282024473');
+  assert.equal(topic.postCount, 31547);
+  assert.equal(topic.discussCount, 12000);
+  assert.equal(topic.cover, 'https://img.example.test/topic.jpg');
+
+  const postNoTitle = normalizeCommunityCard({
+    type: 'post',
+    id: '7716789869384614424',
+    images: ['https://img.example.test/a.jpg'],
+    authorName: '作者',
+    diggCount: 12,
+  });
+  assert.equal(postNoTitle.title, '');
+  assert.equal(postNoTitle.images.length, 1);
+  assert.equal(postNoTitle.diggCount, 12);
+
+  assert.equal(normalizeCommunityCard({ type: 'booklist', id: 'stub' }), null);
+  assert.equal(normalizeCommunityCard({ type: 'topic', id: 'stub', commentCount: 0, diggCount: 0 }), null);
+  assert.equal(normalizeCommunityCard({ type: 'post', id: 'stub', authorName: '只有作者' }), null);
+
+  const forum = normalizeCommunityCard({
+    type: 'forum',
+    forumId: '12345678901234567890',
+    forumTitle: '诡舍圈',
+    cover: 'https://img.example.test/forum.jpg',
+  });
+  assert.equal(forum.type, 'forum');
+  assert.equal(forum.id, '12345678901234567890');
+  assert.equal(forum.forumId, '12345678901234567890');
+  assert.equal(forum.title, '诡舍圈');
+
+  const card = read('src/components/CommunityCard.tsx');
+  assert.match(card, /cm-text-card/);
+  assert.match(card, /cm-highlight/);
+  assert.match(card, /cm-topic-search-stats/);
+  assert.match(card, /HeartOutlined/);
+  assert.ok(!card.includes('社区动态'));
+  assert.ok(!card.includes('书单推荐'));
+  const hotPage = read('src/pages/Community/HotSearch.tsx');
+  assert.ok(!hotPage.includes('社区热搜榜接口待确认，接入真实数据后显示'));
+  assert.ok(!hotPage.includes('榜单词来自番茄热搜'));
 });

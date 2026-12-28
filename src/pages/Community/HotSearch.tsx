@@ -7,6 +7,7 @@ import {
   communityHotSearch,
   communitySearchPath,
   formatHotSearchStats,
+  isCommunityHotSearch,
   type CommunityHotSearchResult,
 } from '@/services/communityApi';
 import { errorText } from '@/services/messagesApi';
@@ -47,14 +48,13 @@ export default function CommunityHotSearch() {
     };
   }, [tick]);
 
-  const hasList = Boolean(result && result.available && result.items.length > 0);
-  const hasAnyStats = Boolean(result && result.items.some((item) => formatHotSearchStats(item).hasStats));
+  const realCommunityList = isCommunityHotSearch(result);
 
   return (
     <div className="mp-page pl-page cm-hotsearch-page">
       <SubpageHeader
         title="社区热搜榜"
-        subtitle={result?.updateDate ? `更新于 ${result.updateDate}` : '看看书友都在搜什么'}
+        subtitle={result?.updateDate ? `更新于 ${result.updateDate}` : ''}
         onBack={goBack}
         extra={(
           <button
@@ -80,13 +80,13 @@ export default function CommunityHotSearch() {
         </div>
       ) : error && !result ? (
         <ErrorRetry message={error} onRetry={retry} />
-      ) : hasList && result ? (
+      ) : realCommunityList && result ? (
         <>
-          {!hasAnyStats && <p className="cm-hotsearch-source">榜单词来自番茄热搜</p>}
           <ol className="cm-hotsearch-list">
             {result.items.map((item, index) => {
               const displayRank = item.rank > 0 ? item.rank : index + 1;
               const stats = formatHotSearchStats(item);
+              const label = item.label && item.label !== '热' ? item.label : '';
               return (
                 <li
                   className={`cm-hotsearch-item${displayRank <= 3 ? ` top top-${displayRank}` : ''}`}
@@ -103,18 +103,21 @@ export default function CommunityHotSearch() {
                     </span>
                     <span className="cm-hotsearch-copy">
                       <strong className="cm-hotsearch-title">
-                        {item.title}
-                        {item.isOfficial && <span className="cm-official-badge">官方活动</span>}
+                        <span>{item.title}</span>
                         {item.isHot && <span className="cm-hot-label hot">热</span>}
-                        {item.label && item.label !== '热' && <span className="cm-hot-label">{item.label}</span>}
+                        {label && <span className="cm-hot-label hot">{label}</span>}
+                        {item.isOfficial && <span className="cm-official-badge">官方活动</span>}
                       </strong>
-                      {stats.hasStats && (
-                        <span className="cm-hotsearch-meta">
-                          {stats.heatText && <span>{stats.heatText}</span>}
-                          {stats.discussText && <span>{stats.discussText}</span>}
-                        </span>
+                      {item.description && <span className="cm-hotsearch-desc">{item.description}</span>}
+                      {stats.discussText && (
+                        <span className="cm-hotsearch-meta">{stats.discussText}</span>
                       )}
                     </span>
+                    {stats.heatText && (
+                      <span className="cm-hotsearch-heat">
+                        <FireOutlined /> {stats.heatText.replace(/^热度\s*/, '')}
+                      </span>
+                    )}
                   </button>
                 </li>
               );
@@ -127,7 +130,8 @@ export default function CommunityHotSearch() {
           {error && <ErrorRetry compact message={error} onRetry={retry} />}
           <div className="empty-state mp-empty cm-hotsearch-empty">
             <FireOutlined className="mp-empty-icon" />
-            <p>社区热搜榜接口待确认，接入真实数据后显示</p>
+            <p>社区热搜榜暂不可用</p>
+            <p className="mp-empty-hint">接入真实社区热搜数据后显示</p>
             {result?.message && result.message !== '社区热搜榜接口待确认' && (
               <p className="mp-empty-hint">{result.message}</p>
             )}

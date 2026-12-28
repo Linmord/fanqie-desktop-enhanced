@@ -21,12 +21,14 @@ import {
   communityTopicPath,
   DEFAULT_COMMUNITY_TABS,
   formatCommunityCount,
+  hotTopicSearchQuery,
   isZeroStatText,
   type CommunityCard,
   type CommunityFeedCursor,
   type CommunityFeedResult,
   type CommunityTab,
   type CommunityTabKey,
+  type HotTopic,
 } from '@/services/communityApi';
 import { errorText } from '@/services/messagesApi';
 import { toastInfo } from '@/utils/toast';
@@ -249,8 +251,8 @@ export default function CommunityPlaza() {
     if (item.id) nav(communityTopicPath(item.id), { state: { fromCommunity: true } });
   };
 
-  const openHotTopic = (title: string) => {
-    const query = title.trim();
+  const openHotTopic = (topic: HotTopic) => {
+    const query = hotTopicSearchQuery(topic);
     if (!query) return;
     saveCurrentScroll();
     nav(communitySearchPath(query), { state: { fromCommunity: true } });
@@ -269,37 +271,30 @@ export default function CommunityPlaza() {
 
   const placeholder = cues.length > 0 ? cues[cueIndex % cues.length] : '搜索社区内容';
   const hotTopics = tab === 'common' ? (feed?.hotTopics ?? []).slice(0, 5) : [];
-  const showHotSearchEntry = tab === 'common';
   const hotSearchEntry = feed?.hotSearch ?? { title: '社区热搜榜', subtitle: '看看书友都在搜什么' };
+  const showHotSearchEntry = tab === 'common' && hotSearchEntry.available !== false;
 
   return (
     <div className="mp-page pl-page cm-page" ref={pageRef}>
-      <div className="mp-page-head">
-        <div>
-          <h1 className="mp-title">
-            <span className="mp-title-icon"><TeamOutlined /></span>
-            社区广场
-          </h1>
-          <p className="mp-subtitle">当前仅支持浏览，不支持点赞/评论/发帖</p>
-        </div>
-        <button type="button" className="mp-refresh-btn" onClick={refresh} disabled={loading}>
+      <div className="cm-plaza-head">
+        <h1 className="mp-title cm-plaza-title">广场</h1>
+        <form className="cm-search cm-plaza-search" role="search" onSubmit={submitSearch}>
+          <SearchOutlined className="cm-search-icon" aria-hidden />
+          <input
+            className="cm-search-input"
+            type="search"
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            placeholder={placeholder}
+            aria-label="搜索社区内容"
+          />
+          <button type="submit" className="cm-search-btn">搜索</button>
+        </form>
+        <button type="button" className="mp-refresh-btn cm-plaza-refresh" onClick={refresh} disabled={loading} aria-label="刷新社区广场">
           <ReloadOutlined spin={loading} />
           <span>刷新</span>
         </button>
       </div>
-
-      <form className="cm-search" role="search" onSubmit={submitSearch}>
-        <SearchOutlined className="cm-search-icon" aria-hidden />
-        <input
-          className="cm-search-input"
-          type="search"
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-          placeholder={placeholder}
-          aria-label="搜索社区内容"
-        />
-        <button type="submit" className="cm-search-btn">搜索</button>
-      </form>
 
       <div className="mp-tabs cm-tabs" role="tablist" aria-label="社区广场分类">
         {tabs.map((entry) => (
@@ -333,7 +328,7 @@ export default function CommunityPlaza() {
               const title = topic.title || topic.label || '';
               const meta = [
                 !isZeroStatText(topic.heatText) ? topic.heatText : '',
-                topic.commentCount > 0 ? `${formatCommunityCount(topic.commentCount)} 讨论` : '',
+                topic.commentCount > 0 ? `${formatCommunityCount(topic.commentCount)}讨论` : '',
               ].filter(Boolean).join(' · ');
               if (!title) return null;
               return (
@@ -341,14 +336,11 @@ export default function CommunityPlaza() {
                   <button
                     type="button"
                     className="cm-hot-topic"
-                    onClick={() => openHotTopic(title)}
+                    onClick={() => openHotTopic(topic)}
                   >
-                    <span className={`cm-hot-rank${index < 3 ? ' top' : ''}`}>{index + 1}</span>
-                    <span className="cm-hot-topic-copy">
-                      <strong>{title}</strong>
-                      {meta && <span className="cm-hot-topic-meta">{meta}</span>}
-                    </span>
-                    {topic.label && topic.label !== title && <span className="cm-hot-label">{topic.label}</span>}
+                    <span className="cm-hot-hash" aria-hidden>#</span>
+                    <strong className="cm-hot-topic-title">{title}</strong>
+                    {meta && <span className="cm-hot-topic-meta">{meta}</span>}
                   </button>
                 </li>
               );

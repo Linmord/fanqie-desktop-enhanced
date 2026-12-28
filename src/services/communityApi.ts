@@ -457,6 +457,8 @@ export interface CommunityCard {
   replyCount: number;
   diggCount: number;
   collectCount: number;
+  postCount: number;
+  discussCount: number;
   time: number;
   tags: string[];
   books: BookCard[];
@@ -577,6 +579,7 @@ export interface CommunityTopicDetailResult {
 export interface HotSearchItem {
   rank: number;
   title: string;
+  description: string;
   heatValue: string;
   discussCount: number;
   isOfficial: boolean;
@@ -596,6 +599,7 @@ export interface CommunitySearchResult {
 
 export interface CommunityHotSearchResult {
   available: boolean;
+  kind: string;
   items: HotSearchItem[];
   updateDate: string;
   message: string;
@@ -770,6 +774,8 @@ export function normalizeCommunityCard(raw: unknown): CommunityCard | null {
     replyCount: toCount(pickAny(src, ['replyCount', 'reply_count', 'commentCount', 'comment_count'])),
     diggCount: toCount(pickAny(src, ['diggCount', 'digg_count', 'likeCount', 'like_count'])),
     collectCount: toCount(pickAny(src, ['collectCount', 'collect_count', 'favoriteCount', 'favorite_count'])),
+    postCount: toCount(pickAny(src, ['postCount', 'post_count', 'topicPostCount', 'topic_post_count'])),
+    discussCount: toCount(pickAny(src, ['discussCount', 'discuss_count', 'commentCount', 'comment_count', 'replyCount', 'reply_count'])),
     time: toCount(pickAny(src, ['time', 'createTime', 'create_time', 'publishTime', 'publish_time'])),
     tags: normalizeTags(pickAny(src, ['tags', 'topicTags', 'topic_tags'])),
     books,
@@ -1118,6 +1124,7 @@ export function normalizeHotSearchItem(raw: unknown): HotSearchItem | null {
   return {
     rank: toCount(pickAny(src, ['rank', 'index', 'position'])),
     title,
+    description: pickText(src, ['description', 'desc', 'summary', 'intro', 'subtitle', 'subTitle']),
     heatValue: toText(pickAny(src, ['heatValue', 'heat_value', 'heat', 'heatText', 'heat_text'])),
     discussCount: toCount(pickAny(src, ['discussCount', 'discuss_count', 'commentCount', 'comment_count'])),
     isOfficial: toBool(pickAny(src, ['isOfficial', 'is_official', 'official'])),
@@ -1134,10 +1141,39 @@ export function normalizeCommunityHotSearch(raw: unknown): CommunityHotSearchRes
     .filter((item): item is HotSearchItem => !!item);
   return {
     available: toBool(src.available),
+    kind: pickText(src, ['kind', 'scene', 'source', 'type']),
     items,
     updateDate: toText(pickAny(src, ['updateDate', 'update_date', 'date'])),
     message: toText(src.message),
   };
+}
+
+/** 是否为可展示的真实社区热搜榜单：泛书热搜或缺少热度/讨论数据的旧数据一律不展示 */
+export function isCommunityHotSearch(result: CommunityHotSearchResult | null | undefined): boolean {
+  if (!result || !result.available || result.items.length === 0) return false;
+  const kind = result.kind.trim().toLowerCase();
+  if (['book', 'books', 'booksearch', 'book_search', 'generic'].includes(kind)) return false;
+  return result.items.some((item) => {
+    const heat = toText(item.heatValue).trim();
+    return (heat !== '' && !isZeroStatText(heat)) || item.discussCount > 0;
+  });
+}
+
+/** 从热议话题 url 的 directQueryWord 解析搜索词，缺失时回退标题 */
+export function hotTopicSearchQuery(topic: Pick<HotTopic, 'url' | 'title' | 'label'>): string {
+  const url = toText(topic.url).trim();
+  const queryIndex = url.indexOf('?');
+  if (queryIndex >= 0) {
+    const queryString = url.slice(queryIndex + 1).split('#')[0];
+    try {
+      const params = new URLSearchParams(queryString);
+      const direct = (params.get('directQueryWord') || params.get('query') || params.get('q') || '').trim();
+      if (direct) return direct;
+    } catch {
+      // 非法 query 字符串时回退标题
+    }
+  }
+  return toText(topic.title || topic.label).trim();
 }
 
 export function normalizeCommunitySearch(raw: unknown, fallbackQuery = ''): CommunitySearchResult {

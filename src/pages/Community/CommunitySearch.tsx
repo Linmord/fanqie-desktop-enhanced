@@ -160,7 +160,6 @@ export default function CommunitySearch() {
     <div className="mp-page pl-page cm-search-page">
       <SubpageHeader
         title="社区搜索"
-        subtitle="搜索社区帖子、话题与圈子"
         onBack={goBack}
         extra={(
           <button
@@ -248,6 +247,7 @@ export default function CommunitySearch() {
                     key={`${item.type}:${item.id || item.title}:${index}`}
                     item={item}
                     tone={index}
+                    highlight={rawQuery}
                     clickable={!!item.id || (item.type === 'forum' && !!item.forumId)}
                     onOpen={openCard}
                   />

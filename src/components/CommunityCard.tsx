@@ -1,15 +1,20 @@
-import type { KeyboardEvent } from 'react';
-import { FireOutlined, LikeOutlined, MessageOutlined } from '@ant-design/icons';
+import type { KeyboardEvent, ReactNode } from 'react';
+import { HeartOutlined, MessageOutlined } from '@ant-design/icons';
 import NameAvatar from '@/components/NameAvatar';
 import SafeImage from '@/components/SafeImage';
 import { textCover } from '@/services/messagesApi';
-import type { CommunityCard as CommunityCardData } from '@/services/communityApi';
+import {
+  formatCommunityCount,
+  type CommunityCard as CommunityCardData,
+} from '@/services/communityApi';
 
 interface CommunityCardProps {
   item: CommunityCardData;
   tone?: number;
   clickable?: boolean;
   onOpen?: (item: CommunityCardData) => void;
+  /** 搜索页传入关键词，用于标题高亮与话题搜索卡的统计文案 */
+  highlight?: string;
 }
 
 /** 仅使用真实标题/正文生成文字封面；没有内容时返回 null，不使用假文案填充 */
@@ -24,12 +29,46 @@ function CardTextCover({ item, tone = 0 }: { item: CommunityCardData; tone?: num
   );
 }
 
+function HighlightText({ text, query }: { text: string; query?: string }) {
+  const source = String(text || '');
+  const needle = (query || '').trim();
+  if (!source || !needle) return <>{source}</>;
+  const lowerSource = source.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  const parts: ReactNode[] = [];
+  let from = 0;
+  let index = lowerSource.indexOf(lowerNeedle, from);
+  let key = 0;
+  while (index >= 0) {
+    if (index > from) parts.push(source.slice(from, index));
+    parts.push(
+      <mark className="cm-highlight" key={`hl-${key}`}>
+        {source.slice(index, index + needle.length)}
+      </mark>,
+    );
+    key += 1;
+    from = index + needle.length;
+    index = lowerSource.indexOf(lowerNeedle, from);
+  }
+  if (from < source.length) parts.push(source.slice(from));
+  return <>{parts}</>;
+}
+
+function topicPostCount(item: CommunityCardData): number {
+  return item.postCount > 0 ? item.postCount : item.replyCount;
+}
+
+function topicDiscussCount(item: CommunityCardData): number {
+  return item.discussCount > 0 ? item.discussCount : item.replyCount;
+}
+
 /**
- * 社区广场通用卡片：post / booklist / topic 三种类型共用 `.pl-card` 体系。
+ * 社区广场通用卡片：post / booklist / topic / forum。
  * 空壳卡片在归一化层已被过滤；这里只渲染真实内容，并隐藏 0 值统计。
  */
-export default function CommunityCard({ item, tone = 0, clickable = false, onOpen }: CommunityCardProps) {
+export default function CommunityCard({ item, tone = 0, clickable = false, onOpen, highlight }: CommunityCardProps) {
   const canOpen = clickable && !!onOpen && !!item.id;
+  const searchMode = typeof highlight === 'string' && highlight.trim() !== '';
   const open = () => {
     if (canOpen) onOpen?.(item);
   };
@@ -41,15 +80,24 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
     }
   };
 
-  if (item.type === 'booklist') {
-    const heroCover = item.cover || item.books.find((book) => book.cover)?.cover || '';
+  if (item.type === 'booklist' || item.type === 'topic') {
+    const isTopic = item.type === 'topic';
+    const heroCover = item.cover
+      || item.images[0]
+      || item.books.find((book) => book.cover)?.cover
+      || '';
     const title = item.title || item.text || item.books[0]?.title || '';
-    const desc = item.title && item.text ? item.text : '';
+    const desc = item.title && item.text && item.text !== item.title ? item.text : '';
+    const tags = item.tags.slice(0, 2);
     const listedBooks = item.books.slice(0, 3);
-    const hasStats = item.replyCount > 0 || item.diggCount > 0 || listedBooks.length > 0;
+    const searchTopic = searchMode && isTopic;
+    const posts = topicPostCount(item);
+    const discuss = topicDiscussCount(item);
+    const hasFooter = !!(item.authorName || posts > 0 || discuss > 0 || item.diggCount > 0);
+    const badge = isTopic ? '话题' : '书单';
     return (
       <article
-        className={`pl-card pl-group-card cm-card cm-card-booklist${canOpen ? ' clickable' : ''}`}
+        className={`pl-card pl-group-card cm-card cm-card-${item.type}${searchTopic ? ' cm-card-search-topic' : ''}${canOpen ? ' clickable' : ''}`}
         role={canOpen ? 'button' : undefined}
         tabIndex={canOpen ? 0 : undefined}
         onClick={open}
@@ -61,17 +109,28 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
               src={heroCover}
               alt=""
               className="cm-group-hero-img"
-              fallback={<CardTextCover item={item} tone={tone + 1} />}
+              fallback={<CardTextCover item={{ ...item, title }} tone={tone + 1} />}
             />
           ) : (
             <CardTextCover item={{ ...item, title }} tone={tone + 1} />
           )}
-          <span className="cm-kind-badge">书单</span>
+          {searchMode && <span className="cm-kind-badge">{badge}</span>}
         </div>
         <div className="pl-card-body">
-          {title && <h2 className="pl-post-title">{title}</h2>}
+          {title && (
+            <h2 className="pl-post-title">
+              <HighlightText text={title} query={searchMode ? highlight : undefined} />
+            </h2>
+          )}
           {desc && <p className="cm-desc">{desc}</p>}
-          {listedBooks.length > 0 && (
+          {tags.length > 0 && (
+            <div className="cm-card-tags">
+              {tags.map((tag, index) => (
+                <span className="cm-card-tag" key={`${tag}-${index}`}>#{tag}</span>
+              ))}
+            </div>
+          )}
+          {!searchMode && listedBooks.length > 0 && (
             <ul className="cm-mini-books">
               {listedBooks.map((book, index) => (
                 <li className="cm-mini-book" key={`${book.id || book.title}-${index}`}>
@@ -87,86 +146,35 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
               ))}
             </ul>
           )}
-          {hasStats && (
+          {searchTopic ? (
+            (posts > 0 || discuss > 0) && (
+              <footer className="pl-post-meta">
+                <span className="cm-topic-search-stats">
+                  {posts > 0 && <span>{formatCommunityCount(posts)}个帖子</span>}
+                  {posts > 0 && discuss > 0 && <span className="cm-dot">·</span>}
+                  {discuss > 0 && <span>{formatCommunityCount(discuss)}人讨论</span>}
+                </span>
+              </footer>
+            )
+          ) : hasFooter ? (
             <footer className="pl-post-meta">
-              {listedBooks.length > 0 ? (
-                <span>{listedBooks.length} 本书</span>
-              ) : (
-                <span className="cm-meta-spacer" />
-              )}
+              {item.authorName ? (
+                <span className="pl-post-author">
+                  <NameAvatar name={item.authorName} src={item.authorAvatar} size={20} />
+                  <span>{item.authorName}</span>
+                </span>
+              ) : <span className="cm-meta-spacer" />}
               <span className="pl-post-engage">
-                {item.diggCount > 0 && (
-                  <span aria-label={`点赞 ${item.diggCount}`}><LikeOutlined /> {item.diggCount}</span>
+                {posts > 0 && <span className="cm-topic-posts">{formatCommunityCount(posts)}条推书帖</span>}
+                {discuss > 0 && posts <= 0 && (
+                  <span aria-label={`讨论 ${discuss}`}><MessageOutlined /> {formatCommunityCount(discuss)}</span>
                 )}
-                {item.replyCount > 0 && (
-                  <span aria-label={`评论 ${item.replyCount}`}><MessageOutlined /> {item.replyCount}</span>
+                {item.diggCount > 0 && (
+                  <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
                 )}
               </span>
             </footer>
-          )}
-        </div>
-      </article>
-    );
-  }
-
-  if (item.type === 'topic') {
-    const image = item.cover || item.images[0] || '';
-    const title = item.title || item.text || '';
-    const desc = item.title && item.text ? item.text : '';
-    const topicBooks = item.books.filter((book) => book.cover).slice(0, 3);
-    const hasStats = item.diggCount > 0 || item.replyCount > 0;
-    return (
-      <article
-        className={`pl-card cm-card cm-card-topic${canOpen ? ' clickable' : ''}`}
-        role={canOpen ? 'button' : undefined}
-        tabIndex={canOpen ? 0 : undefined}
-        onClick={open}
-        onKeyDown={onKeyDown}
-      >
-        {(image || title) && (
-          <div className={`pl-post-media${image ? '' : ' text-only'}`}>
-            {image ? (
-              <SafeImage
-                src={image}
-                alt=""
-                className="pl-post-media-img"
-                fallback={<CardTextCover item={{ ...item, title }} tone={tone} />}
-              />
-            ) : (
-              <CardTextCover item={{ ...item, title }} tone={tone} />
-            )}
-            <span className="cm-kind-badge">话题</span>
-          </div>
-        )}
-        <div className="pl-card-body">
-          {title && <h2 className="pl-post-title">{title}</h2>}
-          {desc && <p className="cm-desc">{desc}</p>}
-          {topicBooks.length > 0 && (
-            <div className="cm-topic-books" aria-label="话题书卡">
-              {topicBooks.map((book, index) => (
-                <span className="cm-topic-book" key={`${book.id || book.title}-${index}`}>
-                  <span className="cm-topic-book-cover">
-                    <SafeImage src={book.cover} alt="" />
-                  </span>
-                  <span className="cm-topic-book-title">{book.title}</span>
-                </span>
-              ))}
-            </div>
-          )}
-          {hasStats && (
-            <footer className="pl-post-meta">
-              {item.diggCount > 0 ? (
-                <span className="cm-topic-heat">
-                  <FireOutlined /> {item.diggCount} 热度
-                </span>
-              ) : <span className="cm-meta-spacer" />}
-              {item.replyCount > 0 && (
-                <span className="pl-post-engage">
-                  <span aria-label={`讨论 ${item.replyCount}`}><MessageOutlined /> {item.replyCount}</span>
-                </span>
-              )}
-            </footer>
-          )}
+          ) : null}
         </div>
       </article>
     );
@@ -196,11 +204,15 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
             ) : (
               <CardTextCover item={{ ...item, title }} tone={tone} />
             )}
-            <span className="cm-kind-badge">圈子</span>
+            {searchMode && <span className="cm-kind-badge">圈子</span>}
           </div>
         )}
         <div className="pl-card-body">
-          {title && <h2 className="pl-post-title">{title}</h2>}
+          {title && (
+            <h2 className="pl-post-title">
+              <HighlightText text={title} query={searchMode ? highlight : undefined} />
+            </h2>
+          )}
           {item.text && <p className="cm-desc">{item.text}</p>}
           {(item.authorName || hasStats) && (
             <footer className="pl-post-meta">
@@ -213,10 +225,10 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
               {hasStats && (
                 <span className="pl-post-engage">
                   {item.diggCount > 0 && (
-                    <span aria-label={`点赞 ${item.diggCount}`}><LikeOutlined /> {item.diggCount}</span>
+                    <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
                   )}
                   {item.replyCount > 0 && (
-                    <span aria-label={`讨论 ${item.replyCount}`}><MessageOutlined /> {item.replyCount}</span>
+                    <span aria-label={`讨论 ${item.replyCount}`}><MessageOutlined /> {formatCommunityCount(item.replyCount)}</span>
                   )}
                 </span>
               )}
@@ -229,10 +241,58 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
 
   // post
   const image = item.images[0] || item.cover;
-  const displayTitle = item.title.trim() || item.text.trim();
+  const title = item.title.trim();
+  const text = item.text.trim();
+  const displayTitle = title || text;
+  const excerpt = title && text && text !== title ? text : '';
   const tags = item.tags.slice(0, 3);
-  const textOnly = !image && !!displayTitle;
-  const hasEngagement = item.diggCount > 0 || item.replyCount > 0;
+  const hasEngagement = item.diggCount > 0;
+
+  if (!image) {
+    return (
+      <article
+        className={`pl-card pl-post-card cm-card cm-card-post cm-card-text${canOpen ? ' clickable' : ''}`}
+        role={canOpen ? 'button' : undefined}
+        tabIndex={canOpen ? 0 : undefined}
+        onClick={open}
+        onKeyDown={onKeyDown}
+      >
+        <div className="pl-card-body">
+          <div className="cm-text-card">
+            {displayTitle && (
+              <h2 className="cm-text-card-title">
+                <HighlightText text={displayTitle} query={searchMode ? highlight : undefined} />
+              </h2>
+            )}
+            {excerpt && <p className="cm-text-card-excerpt">{excerpt}</p>}
+          </div>
+          {tags.length > 0 && (
+            <div className="cm-tags">
+              {tags.map((tag, index) => (
+                <span className="cm-tag" key={`${tag}-${index}`}>#{tag}</span>
+              ))}
+            </div>
+          )}
+          {(item.authorName || hasEngagement) && (
+            <footer className="pl-post-meta">
+              {item.authorName ? (
+                <span className="pl-post-author">
+                  <NameAvatar name={item.authorName} src={item.authorAvatar} size={20} />
+                  <span>{item.authorName}</span>
+                </span>
+              ) : <span className="cm-meta-spacer" />}
+              {hasEngagement && (
+                <span className="pl-post-engage">
+                  <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
+                </span>
+              )}
+            </footer>
+          )}
+        </div>
+      </article>
+    );
+  }
+
   return (
     <article
       className={`pl-card pl-post-card cm-card cm-card-post${canOpen ? ' clickable' : ''}`}
@@ -241,22 +301,20 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
       onClick={open}
       onKeyDown={onKeyDown}
     >
-      {(image || textOnly) && (
-        <div className={`pl-post-media${image ? '' : ' text-only'}`}>
-          {image ? (
-            <SafeImage
-              src={image}
-              alt=""
-              className="pl-post-media-img"
-              fallback={<CardTextCover item={item} tone={tone} />}
-            />
-          ) : (
-            <CardTextCover item={item} tone={tone} />
-          )}
-        </div>
-      )}
+      <div className="pl-post-media">
+        <SafeImage
+          src={image}
+          alt=""
+          className="pl-post-media-img"
+          fallback={<CardTextCover item={item} tone={tone} />}
+        />
+      </div>
       <div className="pl-card-body">
-        {displayTitle && <h2 className="cm-post-title">{displayTitle}</h2>}
+        {displayTitle && (
+          <h2 className="cm-post-title">
+            <HighlightText text={displayTitle} query={searchMode ? highlight : undefined} />
+          </h2>
+        )}
         {tags.length > 0 && (
           <div className="cm-tags">
             {tags.map((tag, index) => (
@@ -274,12 +332,7 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
             ) : <span className="cm-meta-spacer" />}
             {hasEngagement && (
               <span className="pl-post-engage">
-                {item.diggCount > 0 && (
-                  <span aria-label={`点赞 ${item.diggCount}`}><LikeOutlined /> {item.diggCount}</span>
-                )}
-                {item.replyCount > 0 && (
-                  <span aria-label={`评论 ${item.replyCount}`}><MessageOutlined /> {item.replyCount}</span>
-                )}
+                <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
               </span>
             )}
           </footer>
