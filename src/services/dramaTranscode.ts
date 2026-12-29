@@ -29,6 +29,8 @@ type Bvc2WorkerMessage =
 export interface Bvc2TranscodeOptions {
   signal?: AbortSignal;
   onProgress?: (percent: number) => void;
+  /** 离线 H.264 阶段回调：探测编码 / 编码中 / 上传落盘 */
+  onPhase?: (phase: 'probing' | 'encoding' | 'saving') => void;
   /** 用户设置档位；不传时按自动档（仅用于兼容旧调用方/测试）。 */
   corePreference?: TranscodeCorePreference;
 }
@@ -207,12 +209,14 @@ export async function ensureDramaOfflineH264(
   quality: string,
   options: Bvc2TranscodeOptions = {},
 ): Promise<OfflineH264Result> {
-  const { signal, onProgress } = options;
+  const { signal, onProgress, onPhase } = options;
   if (signal?.aborted) throw abortError();
+  onPhase?.('probing');
   const codec = await probeDramaPlaybackCodec(videoId, quality, signal);
   if (!needsDramaH264Transcode(codec)) {
     return { transcoded: false, codec };
   }
+  onPhase?.('encoding');
   onProgress?.(0);
   const sourceUrl = withDramaAuthToken(dramaSourceUrl(videoId, quality));
   const progress = (percent: number) => onProgress?.(Math.min(99, Math.max(0, percent)));
@@ -245,6 +249,7 @@ export async function ensureDramaOfflineH264(
     }
   }
   if (signal?.aborted) throw abortError();
+  onPhase?.('saving');
   await uploadDramaH264(videoId, quality, buffer, signal);
   onProgress?.(100);
   return { transcoded: true, codec: 'h264' };

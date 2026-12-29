@@ -74,6 +74,8 @@ const fallback: NativeAPI = {
   dramaCommentDelete: () => Promise.reject(new Error('请在桌面客户端中删除短剧评论')),
   dramaDanmakuAdd: () => Promise.reject(new Error('请在桌面客户端中发送弹幕')),
   dramaReplyAdd: () => Promise.reject(new Error('请在桌面客户端中回复短剧评论')),
+  dramaOpenFolder: () => Promise.reject(new Error('当前客户端不支持打开短剧文件夹')),
+  dramaDeleteFiles: () => Promise.reject(new Error('当前客户端不支持删除短剧本机文件')),
   getBookshelf: noopArr,
   addToBookshelf: noopArr as NativeAPI['addToBookshelf'],
   removeFromBookshelf: noopArr as NativeAPI['removeFromBookshelf'],
@@ -444,6 +446,15 @@ export const dramaDownloadCancel = (videoId: string, quality = ''): Promise<impo
     cached: false,
     bytes: 0,
   });
+export const dramaOpenFolder = (params: { seriesId: string }): Promise<{ ok: boolean; dir?: string }> =>
+  api.dramaOpenFolder?.(params) ??
+  Promise.reject(new Error('当前客户端不支持打开短剧文件夹'));
+export const dramaDeleteFiles = (params: {
+  seriesId: string;
+  videoIds: string[];
+}): Promise<{ ok: boolean; removedFiles: number; freedBytes: number; failedCount: number }> =>
+  api.dramaDeleteFiles?.(params) ??
+  Promise.reject(new Error('当前客户端不支持删除短剧本机文件'));
 
 // 设置页：应用路径 / 缓存占用 / 清理 / 数据目录迁移 / 外部组件 / 弹幕（旧服务端没有时保持可选）
 export const appPaths = () => api.appPaths?.() ?? Promise.reject(new Error('当前客户端不支持应用路径'));

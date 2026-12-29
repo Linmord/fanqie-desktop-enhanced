@@ -353,6 +353,13 @@ export const ws: NativeAPI = {
     call<{ items: import('@/types').DramaDownloadState[] }>('dramaDownloadStatuses', { videoIds, quality }),
   dramaDownloadCancel: (videoId, quality = '') =>
     call<import('@/types').DramaDownloadState>('dramaDownloadCancel', { videoId, quality }),
+  dramaOpenFolder: (params) =>
+    call<{ ok: boolean; dir?: string }>('dramaOpenFolder', { seriesId: params.seriesId }),
+  dramaDeleteFiles: (params) =>
+    call<{ ok: boolean; removedFiles: number; freedBytes: number; failedCount: number }>('dramaDeleteFiles', {
+      seriesId: params.seriesId,
+      videoIds: params.videoIds,
+    }),
   dramaDanmaku: (videoId, seriesId, startOffsetTime = 0, durationSeconds = 0, cursor = '') =>
     call<{ items: unknown[]; cursor?: string; hasMore?: boolean }>('dramaDanmaku', {
       videoId,

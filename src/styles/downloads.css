@@ -454,9 +454,205 @@
 .download-card-actions {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
+}
+
+.download-card-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
+.download-card-wrap.expanded .download-card {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.download-card-expanded {
+  padding: 12px 14px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  border-top: none;
+  border-radius: 0 0 14px 14px;
+  background: color-mix(in srgb, var(--bg-secondary) 42%, var(--bg-primary));
+}
+
+.download-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.download-line {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
+}
+
+.download-line-transcode.saving {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 44%, var(--bg-primary));
+}
+
+.download-line-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.download-line-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.download-line-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.download-line-title h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.download-line-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--active-bg);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.download-line-badge.badge-downloading,
+.download-line-badge.badge-running {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.download-line-badge.badge-done {
+  background: color-mix(in srgb, #4f8a6b 16%, transparent);
+  color: color-mix(in srgb, #4f8a6b 76%, var(--text-primary));
+}
+
+.download-line-badge.badge-error {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+.download-line-badge.saving {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+}
+
+.download-line-rate {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.download-line-rate.live {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.download-line-meter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.download-line-meter {
+  display: block;
+  flex: 1;
+  min-width: 60px;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--border));
+}
+
+.download-line-meter i {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.download-line-meter.transcode i {
+  background: color-mix(in srgb, #7b6cc2 78%, var(--accent));
+}
+
+.download-line.status-paused .download-line-meter i,
+.download-line.status-idle .download-line-meter i {
+  opacity: 0.45;
+}
+
+.download-line-percent {
+  flex: none;
+  min-width: 34px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.download-line-current {
+  color: var(--text-primary);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.download-line-transcode.saving .download-line-current {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.download-line-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.download-line-metrics .danger {
+  color: var(--danger);
 }
 
 .download-action-btn {
@@ -619,5 +815,13 @@
 
   .download-card-meter-row {
     max-width: none;
+  }
+
+  .download-card-expanded {
+    padding: 10px;
+  }
+
+  .download-line {
+    padding: 10px;
   }
 }

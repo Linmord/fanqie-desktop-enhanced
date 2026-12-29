@@ -1,0 +1,210 @@
+.drama-delete-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(12, 14, 18, 0.5);
+  backdrop-filter: blur(2px);
+}
+
+.drama-delete-modal {
+  width: min(480px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  padding: 20px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 16px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.28);
+}
+
+.drama-delete-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.drama-delete-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  font-size: 17px;
+}
+
+.drama-delete-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.drama-delete-subtitle {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.drama-delete-options {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.drama-delete-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 13px;
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-secondary) 55%, var(--bg-primary));
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.drama-delete-option:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+
+.drama-delete-option input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.drama-delete-option.selected {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--bg-primary));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.drama-delete-option.danger.selected {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  background: color-mix(in srgb, var(--danger) 7%, var(--bg-primary));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 24%, transparent);
+}
+
+.drama-delete-option.danger.selected input {
+  accent-color: var(--danger);
+}
+
+.drama-delete-option.disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.drama-delete-option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.drama-delete-option-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.drama-delete-option-copy span {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.drama-delete-option.danger .drama-delete-option-copy strong {
+  color: var(--danger);
+}
+
+.drama-delete-warning {
+  margin: 12px 0 0;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, #c98a2b 28%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, #c98a2b 9%, transparent);
+  color: color-mix(in srgb, #c98a2b 72%, var(--text-primary));
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.drama-delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.drama-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+}
+
+.drama-delete-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.drama-delete-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.drama-delete-btn.cancel {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.drama-delete-btn.cancel:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.drama-delete-btn.danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.drama-delete-btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 86%, #000);
+}
+
+@media (max-width: 520px) {
+  .drama-delete-modal {
+    padding: 16px;
+  }
+
+  .drama-delete-actions {
+    flex-direction: column-reverse;
+  }
+
+  .drama-delete-btn {
+    width: 100%;
+  }
+}

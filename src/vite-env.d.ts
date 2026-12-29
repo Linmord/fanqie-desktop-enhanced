@@ -71,6 +71,13 @@ interface NativeAPI {
   dramaDownloadStatuses?(videoIds: string[], quality?: string): Promise<{ items: import('./types').DramaDownloadState[] }>;
   /** 取消排队/进行中的短剧下载 */
   dramaDownloadCancel?(videoId: string, quality?: string): Promise<import('./types').DramaDownloadState>;
+  /** 打开某部短剧在本机的下载文件夹 */
+  dramaOpenFolder?(params: { seriesId: string }): Promise<{ ok: boolean; dir?: string }>;
+  /** 删除某部短剧在本机的下载/转码/临时文件 */
+  dramaDeleteFiles?(params: {
+    seriesId: string;
+    videoIds: string[];
+  }): Promise<{ ok: boolean; removedFiles: number; freedBytes: number; failedCount: number }>;
 
   getBookshelf(): Promise<import('./types').BookshelfItem[]>;
   addToBookshelf(item: import('./types').BookshelfItem): Promise<import('./types').BookshelfItem[]>;

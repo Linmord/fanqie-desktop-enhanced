@@ -1,6 +1,7 @@
 import type { DramaDownloadJob, DramaDownloadJobState } from '@/stores/dramaDownloads';
 import type { AudioDownloadJob } from '@/stores/audioDownloads';
 import type { OfflineDownloadJob } from '@/stores/offlineDownloads';
+import { buildDramaDualProgressView } from './dramaDownloadProgress.ts';
 
 export type DownloadGroup = 'drama' | 'audio' | 'offline';
 
@@ -86,11 +87,18 @@ export function rowProgress(row: DownloadRow): number {
 }
 
 export function rowSpeedBps(row: DownloadRow): number {
-  return row.active ? Math.max(0, row.job.speedBps || 0) : 0;
+  if (!row.active) return 0;
+  if (row.kind === 'drama') return buildDramaDualProgressView(row.job).download.speedBps;
+  return Math.max(0, row.job.speedBps || 0);
 }
 
 export function rowEtaSec(row: DownloadRow): number {
-  return row.active ? Math.max(0, row.job.etaSec || 0) : 0;
+  if (!row.active) return 0;
+  if (row.kind === 'drama') {
+    const view = buildDramaDualProgressView(row.job);
+    return view.download.etaSec || view.transcode.etaSec;
+  }
+  return Math.max(0, row.job.etaSec || 0);
 }
 
 export function rowCategoryLabel(row: DownloadRow): string {
@@ -101,26 +109,7 @@ export function rowCategoryLabel(row: DownloadRow): string {
 
 export function rowDetail(row: DownloadRow): string {
   if (row.kind === 'drama') {
-    const job = row.job;
-    if (job.state === 'queued') return '等待开始';
-    if (job.state === 'downloading') {
-      const stage = job.stage === 'h264'
-        ? '转码 H.264'
-        : job.stage === 'transcoding'
-          ? '准备中'
-          : job.stage === 'waiting_transcode'
-            ? '等待准备'
-            : job.stage === 'downloading'
-              ? '下载中'
-              : job.stage === 'checking'
-                ? '检查缓存'
-                : '处理中';
-      return `${stage} · 第 ${job.index} 集 ${Math.round(job.percent || 0)}%${job.quality ? ` · ${job.quality}` : ''}`;
-    }
-    if (job.state === 'paused') return job.message || `已暂停 · 完成 ${job.done + job.skipped}/${job.total} 集`;
-    if (job.state === 'error') return job.error || `失败 ${job.failed} 集`;
-    if (job.state === 'canceled') return job.message || `已停止 · 完成 ${job.done + job.skipped}/${job.total} 集`;
-    return job.message || `已完成 ${job.done + job.skipped}/${job.total} 集`;
+    return buildDramaDualProgressView(row.job).summary;
   }
   if (row.kind === 'audio') {
     const job = row.job;

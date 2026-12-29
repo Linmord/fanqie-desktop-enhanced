@@ -51,3 +51,7 @@ export function toastOk(text: string) {
 export function toastInfo(text: string) {
   inst?.info(text);
 }
+
+export function toastWarn(text: string) {
+  inst?.warning(text);
+}
