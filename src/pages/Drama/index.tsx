@@ -39,6 +39,7 @@ import {
 import ProgressBar from '@/components/ProgressBar';
 import InlineLoading from '@/components/InlineLoading';
 import NarrationPanel from '@/components/NarrationPanel';
+import DramaTaskDeleteModal, { type DramaTaskDeleteChoice } from '@/components/DramaTaskDeleteModal';
 import { useBookshelf } from '@/stores/bookshelf';
 import { useDramaPip, type DramaPipSnapshot } from '@/stores/dramaPip';
 import { applyBootVolume, usePlayerVolume } from '@/stores/playerVolume';
@@ -918,7 +919,19 @@ export default function Drama() {
   const startDownloadTask = useDramaDownloads((s) => s.start);
   const stopDownloadTask = useDramaDownloads((s) => s.stop);
   const resumeDownloadTask = useDramaDownloads((s) => s.resume);
-  const removeDownloadTask = useDramaDownloads((s) => s.remove);
+  const [deleteTaskOpen, setDeleteTaskOpen] = useState(false);
+  const [deleteTaskBusy, setDeleteTaskBusy] = useState(false);
+  const confirmRemoveDownloadTask = async (choice: DramaTaskDeleteChoice) => {
+    const targetId = browsingSeasonId || seriesKey;
+    if (!targetId) return;
+    setDeleteTaskBusy(true);
+    try {
+      await useDramaDownloads.getState().remove(targetId, { deleteFiles: choice === 'files' });
+    } finally {
+      setDeleteTaskBusy(false);
+      setDeleteTaskOpen(false);
+    }
+  };
   const downloading = isDramaJobActive(downloadJob);
   // 面板内的已下载/下载中状态都按当前浏览季计算，已下载集合跨季合并保留
   const panelJobActive = isDramaJobActive(panelDownloadJobBySeason);
@@ -4645,8 +4658,18 @@ export default function Drama() {
                   <button type="button" onClick={() => nav('/downloads')}>下载页</button>
                 )}
                 {panelDownloadJobBySeason && (
-                  <button type="button" onClick={() => removeDownloadTask(browsingSeasonId)}>移除任务</button>
+                  <button type="button" onClick={() => setDeleteTaskOpen(true)}>移除任务</button>
                 )}
+                <DramaTaskDeleteModal
+                  open={deleteTaskOpen}
+                  title={panelDownloadJobBySeason?.title || data?.title || '短剧'}
+                  active={panelJobActive}
+                  busy={deleteTaskBusy}
+                  onCancel={() => {
+                    if (!deleteTaskBusy) setDeleteTaskOpen(false);
+                  }}
+                  onConfirm={confirmRemoveDownloadTask}
+                />
                 <button
                   type="button"
                   onClick={() => setDownloadSelected((current) => {

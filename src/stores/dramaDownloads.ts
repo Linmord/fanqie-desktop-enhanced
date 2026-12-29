@@ -4,8 +4,6 @@ import { patchAppState } from '@/services/appState';
 import {
   createUnitPace,
   dramaOverallPercent,
-  estimateUnitEta,
-  nextTransferSample,
   recordUnitDuration,
   type TransferSample,
   type UnitPace,
@@ -17,7 +15,15 @@ import {
 } from '@/services/dramaTranscode';
 import { readDramaTranscodeCorePreference } from '@/services/playbackPrefs';
 import type { DramaDownloadState } from '@/types';
-import { toastError, toastOk } from '@/utils/toast';
+import { toastError, toastOk, toastWarn } from '@/utils/toast';
+import {
+  computeDramaProgressUpdate,
+  executeDramaJobRemoval,
+  normalizeDramaDownloadJob,
+  type DramaTranscodePhase,
+} from '@/services/dramaDownloadProgress';
+
+export { normalizeDramaDownloadJob };
 
 export type DramaDownloadJobState =
   | 'queued'
@@ -60,6 +66,23 @@ export interface DramaDownloadJob {
   etaSec: number;
   startedAt: number;
   endedAt: number;
+  /** 下载线：后端已完成落盘的集 id（单调只增不减，转码结束后也不回退） */
+  downloadDoneIds: string[];
+  downloadFinished: number;
+  downloadSkipped: number;
+  downloadFailed: number;
+  downloadActiveIndexes: number[];
+  downloadPercent: number;
+  downloadStatus: DramaDownloadJobState;
+  /** 转码线：真正转码成功数 / 免转码跳过数 / 队列待转数 */
+  transcodeCompleted: number;
+  transcodeSkippedNative: number;
+  transcodeQueued: number;
+  transcodeIndex: number;
+  transcodePercent: number;
+  transcodePhase: DramaTranscodePhase;
+  transcodeStatus: 'idle' | 'running' | 'queued' | 'done' | 'paused';
+  transcodeEtaSec: number;
 }
 
 interface StartDramaDownloadInput {
@@ -78,11 +101,13 @@ interface DramaDownloadsState {
   pause: (seriesId: string) => void;
   resume: (seriesId: string) => void;
   retry: (seriesId: string) => void;
-  remove: (seriesId: string) => void;
+  remove: (seriesId: string, options?: { deleteFiles?: boolean }) => Promise<void>;
   stop: (seriesId: string) => void;
 }
 
 const controllers = new Map<string, AbortController>();
+const activeRunners = new Map<string, Promise<void>>();
+const deletingSeries = new Set<string>();
 const pausedIntents = new Set<string>();
 const samples = new Map<string, TransferSample>();
 const STATE_KEY = 'dramaDownloadJobs';
@@ -123,42 +148,6 @@ const clampPercent = (value: number) => {
   return Math.min(100, Math.max(0, value));
 };
 
-export function normalizeDramaDownloadJob(
-  raw: Partial<DramaDownloadJob> & { seriesId: string },
-): DramaDownloadJob {
-  const episodes = Array.isArray(raw.episodes) ? raw.episodes : [];
-  const downloadedIds = Array.isArray(raw.downloadedIds) ? raw.downloadedIds : [];
-  return {
-    seriesId: raw.seriesId,
-    title: raw.title || '短剧',
-    cover: raw.cover || '',
-    episodeCount: Number(raw.episodeCount) || episodes.length,
-    episodes,
-    quality: typeof raw.quality === 'string' ? raw.quality : '',
-    downloadedIds,
-    failedIds: Array.isArray(raw.failedIds) ? raw.failedIds : [],
-    total: Number(raw.total) || episodes.length,
-    done: Number(raw.done) || downloadedIds.length || 0,
-    failed: Number(raw.failed) || (Array.isArray(raw.failedIds) ? raw.failedIds.length : 0),
-    skipped: Number(raw.skipped) || 0,
-    index: Number(raw.index) || episodes[0]?.index || 0,
-    percent: clampPercent(Number(raw.percent) || 0),
-    overall: clampPercent(Number(raw.overall) || 0),
-    state: raw.state === 'error' || raw.state === 'paused' || raw.state === 'done' || raw.state === 'canceled' || raw.state === 'queued'
-      ? raw.state
-      : 'downloading',
-    stage: raw.stage || '',
-    message: raw.message || '',
-    error: raw.error || '',
-    bytes: Math.max(0, Number(raw.bytes) || 0),
-    totalBytes: Math.max(0, Number(raw.totalBytes) || 0),
-    speedBps: 0,
-    etaSec: 0,
-    startedAt: Number(raw.startedAt) || Date.now(),
-    endedAt: Number(raw.endedAt) || 0,
-  };
-}
-
 export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
   const patch = (seriesId: string, next: Partial<DramaDownloadJob>, persist = true) => {
     const job = get().jobs[seriesId];
@@ -185,7 +174,7 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
       const seriesId = input.seriesId.trim();
       if (!seriesId || input.episodes.length === 0) return;
       const current = get().jobs[seriesId];
-      if (isDramaJobActive(current)) return;
+      if (isDramaJobActive(current) || deletingSeries.has(seriesId)) return;
 
       controllers.get(seriesId)?.abort();
       const controller = new AbortController();
@@ -234,12 +223,37 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
         etaSec: 0,
         startedAt,
         endedAt: 0,
+        downloadDoneIds: [],
+        downloadFinished: 0,
+        downloadSkipped: 0,
+        downloadFailed: 0,
+        downloadActiveIndexes: [],
+        downloadPercent: 0,
+        downloadStatus: 'queued',
+        transcodeCompleted: 0,
+        transcodeSkippedNative: 0,
+        transcodeQueued: 0,
+        transcodeIndex: 0,
+        transcodePercent: 0,
+        transcodePhase: 'idle',
+        transcodeStatus: 'idle',
+        transcodeEtaSec: 0,
       };
       set((state) => ({
         attention: startedAt,
         jobs: { ...state.jobs, [seriesId]: initial },
       }));
       saveJobs(get().jobs);
+
+      let settleRunner: () => void = () => undefined;
+      const runnerDone = new Promise<void>((resolve) => {
+        settleRunner = resolve;
+      });
+      activeRunners.set(seriesId, runnerDone);
+      const finishRunner = () => {
+        settleRunner();
+        if (activeRunners.get(seriesId) === runnerDone) activeRunners.delete(seriesId);
+      };
 
       const episodeIds = episodes.map((episode) => episode.videoId);
       const completed = new Set<string>();
@@ -251,7 +265,9 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
       const conversionProgress = new Map<string, number>();
       let skipped = 0;
       let transcodedCount = 0;
+      let transcodeNativeSkipped = 0;
       let activeTranscodeId = '';
+      let activeTranscodePhase: DramaTranscodePhase = 'idle';
       let lastTranscodePatchAt = 0;
       let transcodePace: UnitPace = createUnitPace();
       let activeTranscodeStartedAt = 0;
@@ -266,103 +282,30 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
 
       const buildUpdate = (
         statuses: Map<string, DramaDownloadState>,
+        jobState?: DramaDownloadJobState,
       ): Partial<DramaDownloadJob> => {
-        let firstIndex = 0;
-        let downloadIndex = 0;
-        let downloadPercent = 0;
-        let downloadStage = '';
-        let transcodeIndex = 0;
-        let transcodePercent = 0;
-        let hasDownload = false;
-        let hasTranscode = false;
-        let convertingUnits = 0;
-        let pendingDownloadUnits = 0;
-        let percentSum = 0;
-        let speedSum = 0;
-        let bytesSum = 0;
-        let totalBytesSum = 0;
-        for (const episode of episodes) {
-          const id = episode.videoId;
-          if (completed.has(id) || skippedIds.has(id) || failed.has(id)) continue;
-          if (!firstIndex) firstIndex = episode.index;
-          const status = statuses.get(id);
-          const converting = rawDone.has(id) || transcodeQueued.has(id) || status?.state === 'done';
-          if (converting) {
-            hasTranscode = true;
-            convertingUnits += 1;
-            const pct = clampPercent(conversionProgress.get(id) ?? 0);
-            percentSum += 50 + 50 * (pct / 100);
-            if (activeTranscodeId === id) {
-              transcodeIndex = episode.index;
-              transcodePercent = pct;
-            } else if (!transcodeIndex) {
-              transcodeIndex = episode.index;
-              transcodePercent = pct;
-            }
-            if (status) {
-              bytesSum += Math.max(0, status.bytes || 0);
-              totalBytesSum += Math.max(0, status.totalBytes || 0);
-            }
-            continue;
-          }
-          pendingDownloadUnits += 1;
-          if (!status) continue;
-          hasDownload = true;
-          if (!downloadIndex) downloadIndex = episode.index;
-          const pct = clampPercent(status.percent || 0);
-          downloadPercent = Math.max(downloadPercent, pct);
-          if (!downloadStage && status.stage) downloadStage = status.stage;
-          percentSum += pct * 0.5;
-          speedSum += Math.max(0, status.speedBps || 0);
-          bytesSum += Math.max(0, status.bytes || 0);
-          totalBytesSum += Math.max(0, status.totalBytes || 0);
-        }
-        const terminal = completed.size + skipped + failed.size;
-        const overall = dramaOverallPercent(terminal, percentSum, episodes.length);
-        const useTranscode = hasTranscode && (!!activeTranscodeId || !hasDownload);
-        const activeFraction = activeTranscodeId && hasTranscode
-          ? clampPercent(conversionProgress.get(activeTranscodeId) ?? 0) / 100
-          : 0;
-        const transcodeEta = transcodePace.completedUnits > 0
-          ? estimateUnitEta(transcodePace, convertingUnits + pendingDownloadUnits, activeFraction)
-          : 0;
-        const sample = nextTransferSample(samples.get(seriesId), {
-          progress: overall,
-          speedBps: useTranscode ? 0 : speedSum,
-          bytes: useTranscode ? 0 : bytesSum,
-          totalBytes: useTranscode ? 0 : totalBytesSum,
+        const currentJob = get().jobs[seriesId];
+        const result = computeDramaProgressUpdate({
+          episodes,
+          statuses,
+          completed,
+          skippedIds,
+          failed,
+          rawDone,
+          transcodeQueuedIds: transcodeQueued,
+          conversionProgress,
+          activeTranscodeId,
+          activeTranscodePhase,
+          transcodeQueueLength: transcodeQueue.length,
+          transcodePace,
+          transcodedCount,
+          transcodeSkippedNativeCount: skippedIds.size + transcodeNativeSkipped,
+          prevDownloadDoneIds: currentJob?.downloadDoneIds || [],
+          prevSample: samples.get(seriesId),
+          jobState: jobState || currentJob?.state,
         });
-        samples.set(seriesId, sample);
-        const stage = useTranscode
-          ? 'h264'
-          : hasDownload
-            ? (downloadStage || 'downloading')
-            : hasTranscode
-              ? 'h264'
-              : (downloadStage || 'downloading');
-        const index = useTranscode
-          ? (transcodeIndex || firstIndex || episodes[0].index)
-          : (downloadIndex || transcodeIndex || firstIndex || episodes[0].index);
-        const percent = useTranscode
-          ? transcodePercent
-          : hasDownload
-            ? downloadPercent
-            : transcodePercent;
-        return {
-          downloadedIds: [...completed],
-          failedIds: [...failed],
-          done: completed.size,
-          failed: failed.size,
-          skipped,
-          index,
-          percent,
-          stage,
-          overall,
-          bytes: bytesSum,
-          totalBytes: totalBytesSum,
-          speedBps: useTranscode ? 0 : sample.speedBps,
-          etaSec: useTranscode ? transcodeEta : sample.etaSec,
-        };
+        samples.set(seriesId, result.sample);
+        return result.update;
       };
 
       const patchTranscodeProgress = (
@@ -392,6 +335,7 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
             continue;
           }
           activeTranscodeId = id;
+          activeTranscodePhase = 'probing';
           activeTranscodeStartedAt = Date.now();
           conversionProgress.set(id, 0);
           patchTranscodeProgress(task.episode, 0, true);
@@ -399,6 +343,19 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
             const result = await ensureDramaOfflineH264(id, task.quality, {
               signal: controller.signal,
               corePreference: readDramaTranscodeCorePreference(),
+              onPhase: (phase) => {
+                if (controller.signal.aborted) return;
+                activeTranscodePhase = phase;
+                patch(seriesId, {
+                  ...buildUpdate(statusMap, 'downloading'),
+                  state: 'downloading',
+                  stage: 'h264',
+                  index: task.episode.index,
+                  percent: clampPercent(conversionProgress.get(id) ?? 0),
+                  transcodePhase: phase,
+                  transcodeStatus: 'running',
+                });
+              },
               onProgress: (percent) => {
                 if (controller.signal.aborted) return;
                 const value = clampPercent(Math.round(percent));
@@ -416,6 +373,8 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
                 transcodePace,
                 (Date.now() - activeTranscodeStartedAt) / 1000,
               );
+            } else {
+              transcodeNativeSkipped += 1;
             }
           } catch (error) {
             if (controller.signal.aborted) return;
@@ -430,15 +389,16 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
             conversionProgress.delete(id);
             transcodeQueued.delete(id);
             if (activeTranscodeId === id) activeTranscodeId = '';
+            activeTranscodePhase = 'idle';
             if (!controller.signal.aborted) {
-              patch(seriesId, { ...buildUpdate(statusMap), state: 'downloading' });
+              patch(seriesId, { ...buildUpdate(statusMap, 'downloading'), state: 'downloading' });
             }
           }
         }
       };
 
       const enqueueTranscode = (episode: DramaDownloadEpisode, episodeQuality: string) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || deletingSeries.has(seriesId)) return;
         const id = episode.videoId;
         if (
           completed.has(id)
@@ -470,6 +430,7 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
         transcodeQueued.clear();
         conversionProgress.clear();
         skipped = 0;
+        transcodeNativeSkipped = 0;
         patch(seriesId, {
           state: 'downloading',
           stage: 'checking',
@@ -554,7 +515,18 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
         });
         if (skipped >= episodes.length) {
           const message = `已下载：${skipped} 集都在本地`;
-          patch(seriesId, { state: 'done', stage: 'done', overall: 100, percent: 100, message, endedAt: Date.now() });
+          patch(seriesId, {
+            state: 'done',
+            stage: 'done',
+            overall: 100,
+            percent: 100,
+            downloadStatus: 'done',
+            downloadPercent: 100,
+            transcodePhase: 'idle',
+            transcodeStatus: skipped > 0 ? 'done' : 'idle',
+            message,
+            endedAt: Date.now(),
+          });
           toastOk(message);
           return;
         }
@@ -635,7 +607,7 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
         if (controller.signal.aborted) return;
         if (transcodeDrain) await transcodeDrain;
         if (controller.signal.aborted) return;
-        const finalUpdate = buildUpdate(statusMap);
+        const finalUpdate = buildUpdate(statusMap, failed.size > 0 ? 'error' : 'done');
         const pendingIdsToCancel = pending
           .filter((episode) => !completed.has(episode.videoId) && !failed.has(episode.videoId))
           .map((episode) => episode.videoId);
@@ -660,6 +632,9 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
             message: '',
             speedBps: 0,
             etaSec: 0,
+            downloadStatus: 'error',
+            transcodePhase: 'idle',
+            transcodeStatus: transcodedCount > 0 || transcodeNativeSkipped > 0 || skipped > 0 ? 'done' : 'idle',
             endedAt: Date.now(),
           });
           toastError(message);
@@ -676,6 +651,10 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
             overall: 100,
             speedBps: 0,
             etaSec: 0,
+            downloadStatus: 'done',
+            downloadPercent: 100,
+            transcodePhase: 'idle',
+            transcodeStatus: transcodedCount > 0 || transcodeNativeSkipped > 0 || skipped > 0 ? 'done' : 'idle',
             message,
             error: '',
             endedAt: Date.now(),
@@ -691,6 +670,8 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
             error: message,
             speedBps: 0,
             etaSec: 0,
+            downloadStatus: 'error',
+            transcodePhase: 'idle',
             endedAt: Date.now(),
           });
           toastError(message);
@@ -699,7 +680,7 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
         if (controllers.get(seriesId) === controller) {
           if (controller.signal.aborted) {
             const job = get().jobs[seriesId];
-            if (job) {
+            if (job && !deletingSeries.has(seriesId)) {
               cancelServerTasks(job);
               if (pausedIntents.has(seriesId)) {
                 patch(seriesId, {
@@ -708,6 +689,8 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
                   message: `已暂停，本次完成 ${job.done} 集`,
                   speedBps: 0,
                   etaSec: 0,
+                  downloadStatus: 'paused',
+                  transcodeStatus: 'paused',
                   endedAt: Date.now(),
                 });
               } else {
@@ -718,6 +701,8 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
                   message,
                   speedBps: 0,
                   etaSec: 0,
+                  downloadStatus: 'canceled',
+                  transcodeStatus: 'idle',
                   endedAt: Date.now(),
                 });
                 toastOk(message);
@@ -727,6 +712,7 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
           samples.delete(seriesId);
           controllers.delete(seriesId);
         }
+        finishRunner();
       }
     },
 
@@ -772,17 +758,44 @@ export const useDramaDownloads = create<DramaDownloadsState>((set, get) => {
       get().resume(seriesId);
     },
 
-    remove: (seriesId) => {
-      pausedIntents.delete(seriesId);
+    remove: async (seriesId, options) => {
       const job = get().jobs[seriesId];
-      if (job) cancelServerTasks(job);
-      controllers.get(seriesId)?.abort();
-      controllers.delete(seriesId);
-      samples.delete(seriesId);
-      const jobs = { ...get().jobs };
-      delete jobs[seriesId];
-      set({ jobs });
-      saveJobs(jobs);
+      if (!job) return;
+      const deleteFiles = !!options?.deleteFiles;
+      pausedIntents.delete(seriesId);
+      if (deleteFiles) deletingSeries.add(seriesId);
+      try {
+        await executeDramaJobRemoval(job, deleteFiles, {
+          cancelServerTasks: (target) => cancelServerTasks(target),
+          abort: () => {
+            controllers.get(seriesId)?.abort();
+          },
+          waitForRunner: async () => {
+            const runner = activeRunners.get(seriesId);
+            if (!runner) return;
+            await Promise.race([
+              runner.catch(() => undefined),
+              new Promise<void>((resolve) => {
+                window.setTimeout(resolve, 15000);
+              }),
+            ]);
+          },
+          deleteFiles: (params) => api.dramaDeleteFiles(params),
+          removeJob: () => {
+            controllers.delete(seriesId);
+            samples.delete(seriesId);
+            const jobs = { ...get().jobs };
+            delete jobs[seriesId];
+            set({ jobs });
+            saveJobs(jobs);
+          },
+          onDeleted: (message) => toastOk(message),
+          onPartial: (message) => toastWarn(message),
+          onError: (error) => toastError(error, '删除本机文件失败'),
+        });
+      } finally {
+        if (deleteFiles) deletingSeries.delete(seriesId);
+      }
     },
   };
 });

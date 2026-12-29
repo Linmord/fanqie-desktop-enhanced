@@ -5,10 +5,13 @@ import {
   CheckCircleOutlined,
   CloseOutlined,
   DeleteOutlined,
+  DownOutlined,
   DownloadOutlined,
+  FolderOpenOutlined,
   LoadingOutlined,
   PauseOutlined,
   ReloadOutlined,
+  UpOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 import {
@@ -26,10 +29,14 @@ import {
   type DownloadGroup,
   type DownloadRow,
 } from '@/services/downloadCenter';
+import { buildDramaDualProgressView } from '@/services/dramaDownloadProgress';
+import { dramaOpenFolder } from '@/services/api';
 import { formatEta, formatEtaShort, formatDownloadSpeed } from '@/services/downloadMetrics';
 import { useDramaDownloads } from '@/stores/dramaDownloads';
 import { useAudioDownloads } from '@/stores/audioDownloads';
 import { useOfflineDownloads } from '@/stores/offlineDownloads';
+import DramaTaskDeleteModal, { type DramaTaskDeleteChoice } from '@/components/DramaTaskDeleteModal';
+import { toastError } from '@/utils/toast';
 import { imageSrc } from '@/utils/image';
 import '@/styles/downloads.css';
 
@@ -64,6 +71,10 @@ export default function Downloads() {
   const audioJobs = useAudioDownloads((state) => state.jobs);
   const offlineJobs = useOfflineDownloads((state) => state.jobs);
   const [filter, setFilter] = useState<DownloadFilter>('active');
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [folderBusyId, setFolderBusyId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ seriesId: string; title: string; active: boolean } | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     void useOfflineDownloads.getState().sync();
@@ -96,6 +107,47 @@ export default function Downloads() {
     nav(`/book/${encodeURIComponent(row.job.bookId)}`);
   };
 
+  const toggleExpanded = (seriesId: string) => {
+    setExpandedIds((current) => {
+      const next = new Set(current);
+      if (next.has(seriesId)) next.delete(seriesId);
+      else next.add(seriesId);
+      return next;
+    });
+  };
+
+  const openFolder = async (seriesId: string) => {
+    if (folderBusyId === seriesId) return;
+    setFolderBusyId(seriesId);
+    try {
+      await dramaOpenFolder({ seriesId });
+    } catch (error) {
+      toastError(error, '打开文件夹失败');
+    } finally {
+      setFolderBusyId((current) => (current === seriesId ? null : current));
+    }
+  };
+
+  const confirmDelete = async (choice: DramaTaskDeleteChoice) => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeletingId(target.seriesId);
+    try {
+      await useDramaDownloads.getState().remove(target.seriesId, {
+        deleteFiles: choice === 'files',
+      });
+    } finally {
+      setDeletingId(null);
+      setDeleteTarget(null);
+      setExpandedIds((current) => {
+        if (!current.has(target.seriesId)) return current;
+        const next = new Set(current);
+        next.delete(target.seriesId);
+        return next;
+      });
+    }
+  };
+
   const renderRow = (row: DownloadRow) => {
     const progressValue = rowProgress(row);
     const progress = Math.round(progressValue);
@@ -110,6 +162,10 @@ export default function Downloads() {
     const eta = formatEtaShort(rowEtaSec(row));
     const detail = rowDetail(row);
     const retryCount = rowRetryCount(row);
+    const isDrama = row.kind === 'drama';
+    const seriesId = isDrama ? row.job.seriesId : '';
+    const expanded = isDrama && expandedIds.has(seriesId);
+    const dual = isDrama ? buildDramaDualProgressView(row.job) : null;
     const quality = row.kind === 'drama'
       ? row.job.quality
       : row.kind === 'offline' && row.job.comic
@@ -143,94 +199,239 @@ export default function Downloads() {
       else void useOfflineDownloads.getState().cancel(row.job.bookId);
     };
     const remove = () => {
-      if (row.kind === 'drama') useDramaDownloads.getState().remove(row.job.seriesId);
-      else if (row.kind === 'audio') useAudioDownloads.getState().remove(row.job.key);
-      else void useOfflineDownloads.getState().remove(row.job.bookId);
+      if (row.kind === 'drama') {
+        setDeleteTarget({ seriesId: row.job.seriesId, title: row.title, active });
+      } else if (row.kind === 'audio') {
+        useAudioDownloads.getState().remove(row.job.key);
+      } else {
+        void useOfflineDownloads.getState().remove(row.job.bookId);
+      }
     };
     return (
-      <article className={`download-card ${stateClass(row)}`} key={row.key}>
-        <button
-          type="button"
-          className="download-card-main"
-          title={`${row.title} · ${detail}`}
-          onClick={() => openRow(row)}
-        >
-          <span className="download-card-cover" aria-hidden>
-            <span>{row.title.slice(0, 1) || '下'}</span>
-            {row.cover && (
-              <img
-                src={imageSrc(row.cover)}
-                alt=""
-                loading="lazy"
-                draggable={false}
-                onError={(event) => {
-                  event.currentTarget.style.display = 'none';
-                }}
-              />
-            )}
-          </span>
-          <span className="download-card-copy">
-            <span className="download-card-title-row">
-              <strong className="download-card-title">{row.title}</strong>
-              <span className={`download-kind-badge kind-${row.kind}`}>{rowCategoryLabel(row)}</span>
-              {quality && <span className="download-quality-badge">{quality}</span>}
-            </span>
-            <span className="download-card-detail">
-              {detailIcon}
-              <span>{detail}</span>
-            </span>
-            <span className="download-card-meter-row">
-              <span className="download-card-meter" aria-hidden>
-                <i style={{ width: `${progressValue}%` }} />
-              </span>
-              <span className="download-card-percent">{progressLabel}</span>
-              {(speed || eta) && active && (
-                <span className="download-card-rate">
-                  {speed}{speed && eta ? ' · ' : ''}{eta ? `剩余 ${eta}` : ''}
-                </span>
+      <div className={`download-card-wrap${expanded ? ' expanded' : ''}`} key={row.key}>
+        <article className={`download-card ${stateClass(row)}`}>
+          <button
+            type="button"
+            className="download-card-main"
+            title={`${row.title} · ${detail}`}
+            onClick={() => openRow(row)}
+          >
+            <span className="download-card-cover" aria-hidden>
+              <span>{row.title.slice(0, 1) || '下'}</span>
+              {row.cover && (
+                <img
+                  src={imageSrc(row.cover)}
+                  alt=""
+                  loading="lazy"
+                  draggable={false}
+                  onError={(event) => {
+                    event.currentTarget.style.display = 'none';
+                  }}
+                />
               )}
             </span>
-          </span>
-        </button>
-        <div className="download-card-actions">
-          {active && (
-            <>
-              <button type="button" className="download-action-btn" onClick={pause} title="暂停下载">
-                <PauseOutlined /> 暂停
+            <span className="download-card-copy">
+              <span className="download-card-title-row">
+                <strong className="download-card-title">{row.title}</strong>
+                <span className={`download-kind-badge kind-${row.kind}`}>{rowCategoryLabel(row)}</span>
+                {quality && <span className="download-quality-badge">{quality}</span>}
+              </span>
+              <span className="download-card-detail">
+                {detailIcon}
+                <span>{detail}</span>
+              </span>
+              <span className="download-card-meter-row">
+                <span className="download-card-meter" aria-hidden>
+                  <i style={{ width: `${progressValue}%` }} />
+                </span>
+                <span className="download-card-percent">{progressLabel}</span>
+                {(speed || eta) && active && (
+                  <span className="download-card-rate">
+                    {speed}{speed && eta ? ' · ' : ''}{eta ? `剩余 ${eta}` : ''}
+                  </span>
+                )}
+              </span>
+            </span>
+          </button>
+          <div className="download-card-actions">
+            {isDrama && (
+              <>
+                <button
+                  type="button"
+                  className="download-action-btn"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void openFolder(seriesId);
+                  }}
+                  disabled={folderBusyId === seriesId}
+                  title="打开本机下载文件夹"
+                  aria-label={`打开 ${row.title} 的下载文件夹`}
+                >
+                  {folderBusyId === seriesId ? <LoadingOutlined spin /> : <FolderOpenOutlined />}
+                  打开文件夹
+                </button>
+                <button
+                  type="button"
+                  className="download-action-btn"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    toggleExpanded(seriesId);
+                  }}
+                  aria-expanded={expanded}
+                  aria-label={`${expanded ? '收起' : '展开'} ${row.title} 的下载与转码详情`}
+                  title={expanded ? '收起详情' : '展开下载与转码详情'}
+                >
+                  {expanded ? <UpOutlined /> : <DownOutlined />}
+                  {expanded ? '收起' : '详情'}
+                </button>
+              </>
+            )}
+            {active && (
+              <>
+                <button type="button" className="download-action-btn" onClick={pause} title="暂停下载">
+                  <PauseOutlined /> 暂停
+                </button>
+                <button type="button" className="download-action-btn danger" onClick={stop} title="停止后续下载">
+                  <CloseOutlined /> 停止
+                </button>
+              </>
+            )}
+            {paused && (
+              <button type="button" className="download-action-btn primary" onClick={resume}>
+                <CaretRightOutlined /> 继续
               </button>
-              <button type="button" className="download-action-btn danger" onClick={stop} title="停止后续下载">
-                <CloseOutlined /> 停止
+            )}
+            {failed && (
+              <button type="button" className="download-action-btn primary" onClick={retry}>
+                <ReloadOutlined /> {retryCount > 0 ? `重试 ${retryCount} 项` : '重试'}
               </button>
-            </>
-          )}
-          {paused && (
-            <button type="button" className="download-action-btn primary" onClick={resume}>
-              <CaretRightOutlined /> 继续
-            </button>
-          )}
-          {failed && (
-            <button type="button" className="download-action-btn primary" onClick={retry}>
-              <ReloadOutlined /> {retryCount > 0 ? `重试 ${retryCount} 项` : '重试'}
-            </button>
-          )}
-          {!active && !needsRetry && row.state === 'done' && (
-            <button type="button" className="download-action-btn subtle" onClick={() => openRow(row)}>
-              打开
-            </button>
-          )}
-          {!active && (
-            <button
-              type="button"
-              className="download-action-btn icon-only"
-              onClick={remove}
-              title="从列表移除"
-              aria-label={`从列表移除 ${row.title}`}
-            >
-              <DeleteOutlined />
-            </button>
-          )}
-        </div>
-      </article>
+            )}
+            {!active && !needsRetry && row.state === 'done' && (
+              <button type="button" className="download-action-btn subtle" onClick={() => openRow(row)}>
+                打开
+              </button>
+            )}
+            {isDrama ? (
+              active ? (
+                <button
+                  type="button"
+                  className="download-action-btn danger"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    remove();
+                  }}
+                  disabled={deletingId === seriesId}
+                  title="删除任务"
+                  aria-label={`删除 ${row.title} 的下载任务`}
+                >
+                  {deletingId === seriesId ? <LoadingOutlined spin /> : <DeleteOutlined />}
+                  删除
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="download-action-btn icon-only"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    remove();
+                  }}
+                  disabled={deletingId === seriesId}
+                  title="删除任务"
+                  aria-label={`删除 ${row.title} 的下载任务`}
+                >
+                  {deletingId === seriesId ? <LoadingOutlined spin /> : <DeleteOutlined />}
+                </button>
+              )
+            ) : (
+              !active && (
+                <button
+                  type="button"
+                  className="download-action-btn icon-only"
+                  onClick={remove}
+                  title="从列表移除"
+                  aria-label={`从列表移除 ${row.title}`}
+                >
+                  <DeleteOutlined />
+                </button>
+              )
+            )}
+          </div>
+        </article>
+        {isDrama && expanded && dual && (
+          <div className="download-card-expanded">
+            <div className="download-lines">
+              <section className={`download-line download-line-download status-${dual.download.status}`}>
+                <header className="download-line-head">
+                  <div className="download-line-title">
+                    <span className="download-line-icon" aria-hidden="true">
+                      <DownloadOutlined />
+                    </span>
+                    <h3>下载</h3>
+                    <span className={`download-line-badge badge-${dual.download.status}`}>
+                      {dual.download.statusLabel}
+                    </span>
+                  </div>
+                  <span className={`download-line-rate${dual.download.speedText ? ' live' : ''}`}>
+                    {dual.download.speedText || '—'}
+                  </span>
+                </header>
+                <div className="download-line-meter-row">
+                  <span className="download-line-meter" aria-hidden>
+                    <i style={{ width: `${dual.download.percent}%` }} />
+                  </span>
+                  <span className="download-line-percent">{Math.round(dual.download.percent)}%</span>
+                </div>
+                <div className="download-line-metrics">
+                  <span>已下载 {dual.download.finished}/{dual.download.total} 集</span>
+                  {dual.download.skipped > 0 && (
+                    <span>另跳过已缓存 {dual.download.skipped} 集</span>
+                  )}
+                  {dual.download.failed > 0 && (
+                    <span className="danger">失败 {dual.download.failed} 集</span>
+                  )}
+                  {dual.download.activeText && <span>{dual.download.activeText}</span>}
+                  {dual.download.bytesText && <span>{dual.download.bytesText}</span>}
+                  {dual.download.etaText && <span>预计剩余 {dual.download.etaText}</span>}
+                </div>
+              </section>
+              <section className={`download-line download-line-transcode status-${dual.transcode.status}${dual.transcode.phase === 'saving' ? ' saving' : ''}`}>
+                <header className="download-line-head">
+                  <div className="download-line-title">
+                    <span className="download-line-icon" aria-hidden="true">
+                      <ReloadOutlined />
+                    </span>
+                    <h3>转码 H.264</h3>
+                    <span className={`download-line-badge badge-${dual.transcode.status}${dual.transcode.phase === 'saving' ? ' saving' : ''}`}>
+                      {dual.transcode.statusLabel}
+                    </span>
+                  </div>
+                  {dual.transcode.etaText && (
+                    <span className="download-line-rate">预计剩余 {dual.transcode.etaText}</span>
+                  )}
+                </header>
+                <div className="download-line-meter-row">
+                  <span className="download-line-meter transcode" aria-hidden>
+                    <i style={{ width: `${dual.transcode.percent}%` }} />
+                  </span>
+                  <span className="download-line-percent">{Math.round(dual.transcode.percent)}%</span>
+                </div>
+                <div className="download-line-current">{dual.transcode.activeText}</div>
+                <div className="download-line-metrics">
+                  <span>已转码 {dual.transcode.completed} 集</span>
+                  {dual.transcode.skippedNative > 0 && (
+                    <span>免转码跳过 {dual.transcode.skippedNative} 集</span>
+                  )}
+                  <span>队列待转 {dual.transcode.queued} 集</span>
+                  {dual.transcode.currentIndex > 0 && dual.transcode.status === 'running' && (
+                    <span>当前：第 {dual.transcode.currentIndex} 集</span>
+                  )}
+                  {dual.transcode.etaText && <span>预计剩余 {dual.transcode.etaText}</span>}
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+      </div>
     );
   };
 
@@ -327,6 +528,18 @@ export default function Downloads() {
           })}
         </div>
       )}
+
+      <DramaTaskDeleteModal
+        open={!!deleteTarget}
+        title={deleteTarget?.title || ''}
+        active={!!deleteTarget?.active}
+        busy={!!deleteTarget && deletingId === deleteTarget.seriesId}
+        onCancel={() => {
+          if (deletingId) return;
+          setDeleteTarget(null);
+        }}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }
