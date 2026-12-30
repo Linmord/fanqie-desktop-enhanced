@@ -13,6 +13,7 @@ import { readerAntdTheme, readerThemeVars } from '@/components/Reader/readerThem
 import EmojiPicker, { loadEmojiMap } from '@/components/EmojiPicker';
 import { readDramaWatchSeconds } from '@/services/dramaLocal';
 import { badgeTextColor, novelCommentBadges } from './commentBadges';
+import { createCommentLike, type CommentLikeController } from './commentLike';
 import { imageSrc } from '@/utils/image';
 
 /** 短剧一次拉满 100 条，到底给「加载更多」按钮，不做无限滚动 */
@@ -59,8 +60,6 @@ const Ctx = createContext<{
   /** 仅自己发的短剧剧评/集评可删；小说段评暂无上游删除接口 */
   onDelete?: (comment: ParaComment, root: ParaComment) => Promise<void>;
   deletedIds: Set<string>;
-  /** 短剧接口没有点赞入口，界面上把点赞收起来；回复走 dramaReplyAdd */
-  canDigg: boolean;
   canReply: boolean;
   loadReplies: (comment: ParaComment, cursor: string) => Promise<{
     replies: ParaComment[];
@@ -75,7 +74,6 @@ const Ctx = createContext<{
   emojis: {},
   onDelete: undefined,
   deletedIds: new Set<string>(),
-  canDigg: true,
   canReply: true,
   loadReplies: () => Promise.resolve({ replies: [], cursor: '', hasMore: false }),
 });
@@ -203,39 +201,50 @@ function TitleBadge({ badge }: { badge: CommentTitleBadge }) {
 }
 
 function LikeButton({ c }: { c: ParaComment }) {
-  const { bookId, canDigg } = useContext(Ctx);
+  const { bookId, kind } = useContext(Ctx);
   const [liked, setLiked] = useState(c.liked);
   const [count, setCount] = useState(c.diggCount);
   const [busy, setBusy] = useState(false);
+  const ctrlRef = useRef<CommentLikeController | null>(null);
+  if (!ctrlRef.current) {
+    ctrlRef.current = createCommentLike({ liked: c.liked, count: c.diggCount }, (s) => {
+      setLiked(s.liked);
+      setCount(s.count);
+    });
+  }
 
-  // 先改界面再发请求，失败就改回去
+  // 列表刷新拿到新的 props 时同步；请求在途时 reset 内部会忽略，避免覆盖乐观态
+  useEffect(() => {
+    ctrlRef.current?.reset({ liked: c.liked, count: c.diggCount });
+  }, [c.liked, c.diggCount]);
+
+  // 先乐观改界面再发请求：失败回滚到点击前的值并提示；连点由控制器同步锁拦住
   const toggle = async () => {
-    if (busy || !canDigg || !requireLogin()) return;
-    const next = !liked;
-    const delta = next ? 1 : -1;
-    setLiked(next);
-    setCount((n) => Math.max(0, n + delta));
+    const ctrl = ctrlRef.current;
+    if (!ctrl || ctrl.pending || !requireLogin()) return;
     setBusy(true);
     try {
-      await api.commentDigg(bookId, c.id, next, c.isReply, c.serviceId);
-    } catch (err) {
-      setLiked(!next);
-      setCount((n) => Math.max(0, n - delta));
-      toastError(err, '点赞失败');
+      await ctrl.toggle(
+        (next) => (kind === 'drama'
+          ? api.dramaCommentDigg(c.id, c.serviceId, next)
+          : api.commentDigg(bookId, c.id, next, c.isReply, c.serviceId)),
+        (err, next) => toastError(err, next ? '点赞失败' : '取消点赞失败'),
+      );
     } finally {
       setBusy(false);
     }
   };
 
-  // 短剧评论接口没开放点赞，只显示个数
-  if (!canDigg) {
-    return count > 0
-      ? <span className="cmt-digg static"><LikeOutlined /> {count}</span>
-      : null;
-  }
-
   return (
-    <button className={`cmt-digg${liked ? ' liked' : ''}`} onClick={toggle} title={liked ? '取消点赞' : '点赞'}>
+    <button
+      type="button"
+      className={`cmt-digg${liked ? ' liked' : ''}${busy ? ' busy' : ''}`}
+      onClick={toggle}
+      disabled={busy}
+      aria-pressed={liked}
+      aria-busy={busy}
+      title={liked ? '取消点赞' : '点赞'}
+    >
       {liked ? <LikeFilled /> : <LikeOutlined />} {count || ''}
     </button>
   );
@@ -835,7 +844,6 @@ export default function CommentDrawer({
     kind: (isDrama ? 'drama' : 'para') as 'para' | 'drama',
     onReply,
     emojis,
-    canDigg: !isDrama,
     // 短剧回复走 dramaReplyAdd（commit_source=13），跟段评一样能回
     canReply: true,
     onDelete: isDrama ? onDelete : undefined,

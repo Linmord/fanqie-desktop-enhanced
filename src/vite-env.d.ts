@@ -224,6 +224,8 @@ interface NativeAPI {
   ): Promise<unknown>;
   /** 删除自己的短剧剧评/集评 */
   dramaCommentDelete?(commentId: string, serviceId: number): Promise<unknown>;
+  /** 给短剧评论/回复点赞（like=true）或取消点赞（like=false） */
+  dramaCommentDigg?(commentId: string, serviceId: number, like: boolean): Promise<unknown>;
   /** 发短剧弹幕：offset 是当前播放位置（毫秒） */
   dramaDanmakuAdd?(
     videoId: string,

@@ -72,6 +72,7 @@ const fallback: NativeAPI = {
   dramaEmoticon: () => Promise.resolve({ emojis: {} }),
   dramaCommentAdd: () => Promise.reject(new Error('请在桌面客户端中发表短剧评论')),
   dramaCommentDelete: () => Promise.reject(new Error('请在桌面客户端中删除短剧评论')),
+  dramaCommentDigg: () => Promise.reject(new Error('请在桌面客户端中给短剧评论点赞')),
   dramaDanmakuAdd: () => Promise.reject(new Error('请在桌面客户端中发送弹幕')),
   dramaReplyAdd: () => Promise.reject(new Error('请在桌面客户端中回复短剧评论')),
   dramaOpenFolder: () => Promise.reject(new Error('当前客户端不支持打开短剧文件夹')),
@@ -371,6 +372,16 @@ export const dramaCommentDelete = ((commentId: string, serviceId: number) =>
     : Promise.reject(new Error('当前客户端不支持删除短剧评论'))) as (
   commentId: string,
   serviceId: number,
+) => Promise<unknown>;
+
+/** 给短剧评论/回复点赞（like=true）或取消点赞（like=false） */
+export const dramaCommentDigg = ((commentId: string, serviceId: number, like: boolean) =>
+  api.dramaCommentDigg
+    ? api.dramaCommentDigg(commentId, serviceId, like)
+    : Promise.reject(new Error('当前客户端不支持短剧评论点赞'))) as (
+  commentId: string,
+  serviceId: number,
+  like: boolean,
 ) => Promise<unknown>;
 
 /** 发弹幕：offset 取播放器的 currentTime*1000，服务端按毫秒存 */
