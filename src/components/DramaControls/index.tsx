@@ -259,8 +259,11 @@ const COMMENT_CSS = `
 }
 `;
 
+type PipResizeEdge = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
+
 type GoPipBridge = {
-  goPipResizeFrom?: (corner: 'nw' | 'ne' | 'sw' | 'se') => void;
+  goPipResizeFrom?: (edge: PipResizeEdge, ratio?: number) => void;
+  goPipResize?: () => void;
   goPipIsOpen?: () => unknown;
   goPipCommand?: (payload: string) => void;
 };
@@ -269,24 +272,41 @@ function goPipBridge(): GoPipBridge {
   return window as unknown as GoPipBridge;
 }
 
-const PIP_CORNER_HANDLES: { corner: 'nw' | 'ne' | 'sw' | 'se'; label: string; title: string }[] = [
-  { corner: 'nw', label: '左上角缩放', title: '拖动左上角调整大小' },
-  { corner: 'ne', label: '右上角缩放', title: '拖动右上角调整大小' },
-  { corner: 'sw', label: '左下角缩放', title: '拖动左下角调整大小' },
-  { corner: 'se', label: '右下角缩放', title: '拖动右下角调整大小' },
+const PIP_CORNER_HANDLES: { edge: Extract<PipResizeEdge, 'nw' | 'ne' | 'sw' | 'se'>; label: string; title: string }[] = [
+  { edge: 'nw', label: '左上角缩放', title: '拖动左上角调整大小' },
+  { edge: 'ne', label: '右上角缩放', title: '拖动右上角调整大小' },
+  { edge: 'sw', label: '左下角缩放', title: '拖动左下角调整大小' },
+  { edge: 'se', label: '右下角缩放', title: '拖动右下角调整大小' },
 ];
 
-function PipCornerHandles({ onResize }: { onResize: (corner: 'nw' | 'ne' | 'sw' | 'se', e: ReactPointerEvent<HTMLButtonElement>) => void }) {
+const PIP_EDGE_HANDLES: { edge: Extract<PipResizeEdge, 'n' | 's' | 'e' | 'w'>; label: string; title: string }[] = [
+  { edge: 'n', label: '上边缘缩放', title: '拖动上边缘调整大小' },
+  { edge: 's', label: '下边缘缩放', title: '拖动下边缘调整大小' },
+  { edge: 'e', label: '右边缘缩放', title: '拖动右边缘调整大小' },
+  { edge: 'w', label: '左边缘缩放', title: '拖动左边缘调整大小' },
+];
+
+function PipResizeHandles({ onResize }: { onResize: (edge: PipResizeEdge, e: ReactPointerEvent<HTMLButtonElement>) => void }) {
   return (
     <>
       {PIP_CORNER_HANDLES.map((h) => (
         <button
-          key={h.corner}
+          key={h.edge}
           type="button"
-          className={`drama-pip-resize-handle ${h.corner}`}
+          className={`drama-pip-resize-handle ${h.edge}`}
           aria-label={h.label}
           title={h.title}
-          onPointerDown={(e) => onResize(h.corner, e)}
+          onPointerDown={(e) => onResize(h.edge, e)}
+        />
+      ))}
+      {PIP_EDGE_HANDLES.map((h) => (
+        <button
+          key={h.edge}
+          type="button"
+          className={`drama-pip-resize-edge ${h.edge}`}
+          aria-label={h.label}
+          title={h.title}
+          onPointerDown={(e) => onResize(h.edge, e)}
         />
       ))}
     </>
@@ -1932,20 +1952,38 @@ export function DramaPipOverlay({
     (window as unknown as { goPipDrag?: () => void }).goPipDrag?.();
   };
 
-  const beginResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+  // 画中画窗口等比缩放：优先取当前视频真实宽高比，其次剧集元数据，最后用容器现有比例兜底。
+  const pipAspectRatio = () => {
+    const video = videoRef.current?.getVideoElement?.() ?? null;
+    if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+      return video.videoWidth / video.videoHeight;
+    }
+    if (data.width > 0 && data.height > 0) {
+      return data.width / data.height;
+    }
+    const host = videoRef.current?.parentElement;
+    if (host && host.clientWidth > 0 && host.clientHeight > 0) {
+      return host.clientWidth / host.clientHeight;
+    }
+    if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
+      return window.innerWidth / window.innerHeight;
+    }
+    return 16 / 9;
+  };
+
+  const beginEdgeResize = (edge: PipResizeEdge, event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    (window as unknown as { goPipResize?: () => void }).goPipResize?.();
-  };
-
-  const beginCornerResize = (corner: 'nw' | 'ne' | 'sw' | 'se', event: ReactPointerEvent<HTMLButtonElement>) => {
-    event.stopPropagation();
-    event.preventDefault();
     const bridge = goPipBridge();
-    if (typeof bridge.goPipResizeFrom === 'function') { bridge.goPipResizeFrom(corner); return; }
-    // 没有 Go 四角桥时退回旧的单角入口（独立窗口由系统窗口边框缩放）
-    (window as unknown as { goPipResize?: () => void }).goPipResize?.();
+    if (typeof bridge.goPipResizeFrom === 'function') {
+      bridge.goPipResizeFrom(edge, pipAspectRatio());
+      return;
+    }
+    // 旧版桌面壳只有右下角单角桥：四角退回旧入口，边缘不支持。
+    if (edge === 'nw' || edge === 'ne' || edge === 'sw' || edge === 'se') {
+      bridge.goPipResize?.();
+    }
   };
 
   const closePip = () => {
@@ -2157,14 +2195,7 @@ export function DramaPipOverlay({
           <span>正在加载下一集…</span>
         </div>
       )}
-      <PipCornerHandles onResize={beginCornerResize} />
-      <div
-        className="drama-pip-resize"
-        role="separator"
-        aria-label="调整画中画窗口大小"
-        title="拖动调整大小"
-        onPointerDown={beginResize}
-      />
+      <PipResizeHandles onResize={beginEdgeResize} />
     </>
   );
 }

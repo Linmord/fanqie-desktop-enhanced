@@ -5412,27 +5412,113 @@ body:has(.drama-page.theater-mode) .app-fullscreen-hotzone-hint {
   pointer-events: none;
 }
 
-.drama-pip-resize {
+/* 画中画无边框小窗：四角 + 四边缩放热区（独立 WebView2 窗口内由前端热区接管鼠标，再调 Go 原生 SetWindowPos 等比缩放） */
+.drama-pip-resize-handle,
+.drama-pip-resize-edge {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  z-index: 9;
-  width: 18px;
-  height: 18px;
-  cursor: nwse-resize;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   opacity: 0;
-  background:
-    linear-gradient(135deg, transparent 0 46%, rgba(255, 255, 255, 0.55) 48% 54%, transparent 56% 66%, rgba(255, 255, 255, 0.55) 68% 74%, transparent 76%);
-  transition: opacity 0.18s ease;
+  touch-action: none;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: opacity 0.18s ease, background-color 0.18s ease;
 }
 
-.drama-pip-page:hover .drama-pip-resize {
+.drama-pip-resize-handle {
+  z-index: 9;
+  width: 16px;
+  height: 16px;
+}
+
+.drama-pip-resize-handle.nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.drama-pip-resize-handle.ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+.drama-pip-resize-handle.sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+.drama-pip-resize-handle.se {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+
+.drama-pip-resize-edge {
+  z-index: 8;
+}
+
+.drama-pip-resize-edge.n,
+.drama-pip-resize-edge.s {
+  right: 16px;
+  left: 16px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.drama-pip-resize-edge.n {
+  top: 0;
+}
+
+.drama-pip-resize-edge.s {
+  bottom: 0;
+}
+
+.drama-pip-resize-edge.e,
+.drama-pip-resize-edge.w {
+  top: 16px;
+  bottom: 16px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.drama-pip-resize-edge.e {
+  right: 0;
+}
+
+.drama-pip-resize-edge.w {
+  left: 0;
+}
+
+.drama-pip-page:hover .drama-pip-resize-handle {
   opacity: 0.8;
+}
+
+.drama-pip-page:hover .drama-pip-resize-edge {
+  opacity: 0.35;
+}
+
+.drama-pip-resize-handle:hover,
+.drama-pip-resize-handle:active,
+.drama-pip-resize-edge:hover,
+.drama-pip-resize-edge:active {
+  opacity: 1;
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+/* 右下角保留一个微小握把提示 */
+.drama-pip-resize-handle.se {
+  background-image:
+    linear-gradient(135deg, transparent 0 46%, rgba(255, 255, 255, 0.5) 48% 54%, transparent 56% 66%, rgba(255, 255, 255, 0.5) 68% 74%, transparent 76%);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .drama-pip-tools,
-  .drama-pip-resize {
+  .drama-pip-resize-handle,
+  .drama-pip-resize-edge {
     transition: none;
   }
 }
