@@ -3163,3 +3163,53 @@
 .cm-card-search-topic .cm-group-hero {
   aspect-ratio: 4 / 3;
 }
+
+/* Item 134: 书友热读榜最终覆盖——横向紧凑竖版书封（3:4），修复旧规则 height:90px + 4列 grid 导致的横切 */
+.cm-rank-section .cm-rank-scroll {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 0 0 4px;
+  scrollbar-width: thin;
+}
+.cm-rank-section .cm-rank-book {
+  flex: 0 0 104px;
+  width: 104px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  align-items: stretch;
+  gap: 4px;
+}
+.cm-rank-section .cm-rank-book .cm-rank-cover {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 4;
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+.cm-rank-section .cm-rank-book .cm-rank-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
+}
+.cm-lightbox-fallback {
+  max-width: min(520px, 80vw);
+  padding: 28px 32px;
+  border-radius: 12px;
+  background: rgba(20, 22, 26, 0.82);
+  color: #fff;
+  font-size: 14px;
+}
+.cm-related-section {
+  margin: 4px 0 18px;
+}
+.cm-related-section .cm-section-head {
+  margin-bottom: 10px;
+}

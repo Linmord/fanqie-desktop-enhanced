@@ -8,6 +8,7 @@
  * - 热搜榜与搜索框 cue 允许不可用/缺失：不伪造任何数据。
  */
 import { call } from './ws.ts';
+import { imageSrc } from '../utils/image.ts';
 import {
   cleanMediaUrl,
   normalizeCommentList,
@@ -255,7 +256,8 @@ function safeRichImageUrl(value: unknown): string {
   const url = toText(value).trim();
   if (!url || /[\u0000-\u001f"'<>]/.test(url)) return '';
   if (!/^https?:\/\//i.test(url) && !/^\/(?!\/)/.test(url)) return '';
-  return url;
+  // 与缩略图/预览保持同一可靠地址（.heic 经 /heic-img 代理转码），避免富文本图片裂图后只剩空白简介框
+  return imageSrc(url);
 }
 
 function attrValue(attrs: string, name: string): string {
@@ -489,6 +491,13 @@ export interface CommunityCard {
   forumTitle: string;
   schema: string;
   url: string;
+  /** 真实详情类型：post/comment/topic/tag/forum/booklist；comment 必须走评论详情 RPC */
+  kind: string;
+  topicType: number;
+  tagName: string;
+  groupId: string;
+  serviceId: number;
+  bookId: string;
 }
 
 export interface CommunityHotSearchEntry {
@@ -573,6 +582,9 @@ export interface CommunityTopic {
   forum: CommunityForum | null;
   tags: string[];
   highlightTags: CommunityHighlightTag[];
+  kind: string;
+  topicType: number;
+  tagName: string;
 }
 
 export interface CommunityTopicCursor {
@@ -586,6 +598,10 @@ export interface CommunityTopicFeedResult {
   hasMore: boolean;
   total: number;
   activeTagId: string;
+  /** 标签话题上游 0 帖时返回的真实相关话题（与帖子列表分开渲染） */
+  related: CommunityCard[];
+  kind: string;
+  tagName: string;
 }
 
 export interface CommunityRankBooks {
@@ -811,9 +827,19 @@ export function normalizeCommunityCard(raw: unknown): CommunityCard | null {
   if (!id && !hasContent) return null;
   if (!hasContent) return null;
   if (type === 'booklist' && !title && !text && !cover && books.length === 0) return null;
+  const topicType = toCount(pickAny(src, ['topicType', 'topic_type']));
+  const tagName = pickText(src, ['tagName', 'tag_name', 'tag_topic_tag', 'tagTopicTag']);
+  const explicitKind = pickText(src, ['kind', 'detailType', 'detail_type']);
+  const kind = explicitKind || (type === 'topic' ? ((topicType === 16 || tagName) ? 'tag' : 'topic') : type);
   return {
     type,
     id,
+    kind,
+    topicType,
+    tagName,
+    groupId: pickText(src, ['groupId', 'group_id', 'topicId', 'topic_id']),
+    serviceId: toCount(pickAny(src, ['serviceId', 'service_id'])),
+    bookId: pickText(src, ['bookId', 'book_id']),
     postType: pickText(src, ['postType', 'post_type']),
     title,
     text,
@@ -1087,6 +1113,9 @@ export function normalizeCommunityTopic(raw: unknown): CommunityTopic | null {
     forum: normalizeCommunityForum(pickAny(src, ['forum', 'forumInfo', 'forum_info'])),
     tags: normalizeTags(pickAny(src, ['tags', 'topicTags', 'topic_tags'])),
     highlightTags,
+    kind: pickText(src, ['kind', 'detailType', 'detail_type']) || (toCount(pickAny(src, ['topicType', 'topic_type'])) === 16 ? 'tag' : 'topic'),
+    topicType: toCount(pickAny(src, ['topicType', 'topic_type'])),
+    tagName: pickText(src, ['tagName', 'tag_name', 'tag_topic_tag']),
   };
 }
 
@@ -1116,12 +1145,18 @@ export function normalizeCommunityTopicFeed(raw: unknown, fallbackTagId = '1'): 
     .filter((item): item is CommunityCard => !!item);
   const cursor = normalizeCommunityTopicCursor(pickAny(src, ['cursor']));
   const activeTagId = pickText(src, ['activeTagId', 'active_tag_id']) || fallbackTagId;
+  const related = toRawList(src.related)
+    .map(normalizeCommunityCard)
+    .filter((item): item is CommunityCard => !!item);
   return {
     items,
     cursor,
     hasMore: toBool(src.hasMore) && items.length > 0 && (cursor.offset > 0 || cursor.sessionId !== ''),
     total: toCount(src.total),
     activeTagId,
+    related,
+    kind: pickText(src, ['kind']),
+    tagName: pickText(src, ['tagName', 'tag_name']),
   };
 }
 
@@ -1148,6 +1183,9 @@ export function appendCommunityTopicFeedPage(
       && cursorAdvanced,
     total: next.total || previous.total,
     activeTagId: next.activeTagId || previous.activeTagId,
+    related: next.related.length > 0 ? next.related : previous.related,
+    kind: next.kind || previous.kind,
+    tagName: next.tagName || previous.tagName,
   };
 }
 
@@ -1262,6 +1300,20 @@ export function normalizeCommunitySearchCue(raw: unknown): CommunitySearchCueRes
   };
 }
 
+/** 富文本清洗后仍可能只剩空白标签（如 <p><br /></p>、&nbsp;）；此时不应渲染简介容器 */
+export function hasVisibleRichHtml(html: unknown): boolean {
+  const text = toText(html).trim();
+  if (!text) return false;
+  if (/<img\b/i.test(text)) return true;
+  const stripped = text
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;|&#160;|&#xA0;|&#xa0;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/[\s\u00a0\u3000]+/g, '');
+  return stripped.length > 0;
+}
+
 // ---- 参数构造 ----
 
 export interface CommunityFeedParams {
@@ -1272,10 +1324,25 @@ export interface CommunityFeedParams {
 
 export interface CommunityPostDetailParams {
   postId: string;
+  kind?: string;
+  groupId?: string;
+  bookId?: string;
+  serviceId?: string;
+}
+
+export interface CommunityCommentDetailParams {
+  commentId: string;
+  groupId?: string;
+  bookId?: string;
+  serviceId?: string;
+  sourceType?: string;
 }
 
 export interface CommunityTopicDetailParams {
   topicId: string;
+  kind?: string;
+  tagName?: string;
+  topicType?: number;
 }
 
 export interface CommunityTopicFeedParams {
@@ -1283,6 +1350,9 @@ export interface CommunityTopicFeedParams {
   tagId?: string;
   offset?: number;
   sessionId?: string;
+  kind?: string;
+  tagName?: string;
+  topicType?: number;
 }
 
 export interface CommunitySearchCueParams {
@@ -1303,11 +1373,29 @@ export function communityFeedParams(input: CommunityFeedParams = {}): Record<str
 }
 
 export function communityPostDetailParams(input: CommunityPostDetailParams): Record<string, unknown> {
-  return { postId: toText(input.postId) };
+  const params: Record<string, unknown> = { postId: toText(input.postId) };
+  if (input.kind) params.kind = toText(input.kind);
+  if (input.groupId) params.groupId = toText(input.groupId);
+  if (input.bookId) params.bookId = toText(input.bookId);
+  if (input.serviceId) params.serviceId = toText(input.serviceId);
+  return params;
+}
+
+export function communityCommentDetailParams(input: CommunityCommentDetailParams): Record<string, unknown> {
+  const params: Record<string, unknown> = { commentId: toText(input.commentId) };
+  if (input.groupId) params.groupId = toText(input.groupId);
+  if (input.bookId) params.bookId = toText(input.bookId);
+  if (input.serviceId) params.serviceId = toText(input.serviceId);
+  if (input.sourceType) params.sourceType = toText(input.sourceType);
+  return params;
 }
 
 export function communityTopicDetailParams(input: CommunityTopicDetailParams): Record<string, unknown> {
-  return { topicId: toText(input.topicId) };
+  const params: Record<string, unknown> = { topicId: toText(input.topicId) };
+  if (input.kind) params.kind = toText(input.kind);
+  if (input.tagName) params.tagName = toText(input.tagName);
+  if (input.topicType) params.topicType = Math.floor(input.topicType);
+  return params;
 }
 
 export function communitySearchParams(input: CommunitySearchParams): Record<string, unknown> {
@@ -1330,6 +1418,9 @@ export function communityTopicFeedParams(input: CommunityTopicFeedParams): Recor
     params.offset = Math.floor(input.offset);
   }
   if (input.sessionId) params.sessionId = input.sessionId;
+  if (input.kind) params.kind = toText(input.kind);
+  if (input.tagName) params.tagName = toText(input.tagName);
+  if (input.topicType) params.topicType = Math.floor(input.topicType);
   return params;
 }
 
@@ -1341,6 +1432,21 @@ export function communityPostPath(postId: string): string {
 
 export function communityTopicPath(topicId: string): string {
   return `/community/topic/${encodeURIComponent(String(topicId || '').trim())}`;
+}
+
+/** 评论/书评 holder 卡片（ID 是 comment_id）的详情路由，必须带 kind=comment 走评论详情 RPC */
+export function communityCommentPath(input: {
+  id: string;
+  groupId?: string;
+  bookId?: string;
+  serviceId?: number | string;
+}): string {
+  const params = new URLSearchParams();
+  params.set('kind', 'comment');
+  if (input.groupId) params.set('topicId', String(input.groupId).trim());
+  if (input.bookId) params.set('bookId', String(input.bookId).trim());
+  if (input.serviceId) params.set('serviceId', String(input.serviceId));
+  return `${communityPostPath(input.id)}?${params.toString()}`;
 }
 
 export const COMMUNITY_HOT_SEARCH_PATH = '/community/hot-search';
@@ -1384,6 +1490,14 @@ export async function communityPostDetail(
   caller: MessageCaller = call,
 ): Promise<CommunityPostDetailResult> {
   const raw = await caller<unknown>('communityPostDetail', communityPostDetailParams(params));
+  return normalizeCommunityPostDetail(raw);
+}
+
+export async function communityCommentDetail(
+  params: CommunityCommentDetailParams,
+  caller: MessageCaller = call,
+): Promise<CommunityPostDetailResult> {
+  const raw = await caller<unknown>('communityCommentDetail', communityCommentDetailParams(params));
   return normalizeCommunityPostDetail(raw);
 }
 

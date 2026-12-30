@@ -16,12 +16,14 @@ import NameAvatar from '@/components/NameAvatar';
 import SafeImage from '@/components/SafeImage';
 import SubpageHeader from '@/components/SubpageHeader';
 import {
+  communityCommentDetail,
   communityPostDetail,
   communityTopicPath,
   formatBookMeta,
   formatCommunityCount,
   type CommunityPost,
 } from '@/services/communityApi';
+import { imageSrc } from '@/utils/image';
 import {
   errorText,
   formatRelativeTime,
@@ -48,8 +50,16 @@ function textParagraphs(post: CommunityPost): string[] {
 /** 受约束的帖子图集：单图限高 contain；2 图两列；3+ 三列网格；最多 9 张，可点开放大 */
 function ImageGallery({ images }: { images: string[] }) {
   const [preview, setPreview] = useState<number | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const shown = images.slice(0, 9);
   const total = images.length;
+  const safeIndex = preview === null || total === 0 ? 0 : Math.min(Math.max(preview, 0), total - 1);
+  // 预览与缩略图必须走同一 imageSrc 规则（.heic 经 /heic-img 代理转码），否则原始 .heic Chromium 无法解码。
+  const previewUrl = total > 0 ? imageSrc(images[safeIndex] || '') : '';
+
+  useEffect(() => {
+    setPreviewFailed(false);
+  }, [preview, previewUrl]);
 
   useEffect(() => {
     if (preview === null) return undefined;
@@ -126,14 +136,21 @@ function ImageGallery({ images }: { images: string[] }) {
               </button>
             </>
           )}
-          <img
-            className="cm-lightbox-img"
-            src={images[preview]}
-            alt={`第 ${preview + 1} 张图片`}
-            referrerPolicy="no-referrer"
-            onClick={(event) => event.stopPropagation()}
-          />
-          <span className="cm-lightbox-count">{preview + 1} / {total}</span>
+          {previewFailed || !previewUrl ? (
+            <div className="cm-lightbox-fallback" onClick={(event) => event.stopPropagation()}>
+              图片加载失败
+            </div>
+          ) : (
+            <img
+              className="cm-lightbox-img"
+              src={previewUrl}
+              alt={`第 ${safeIndex + 1} 张图片`}
+              referrerPolicy="no-referrer"
+              onError={() => setPreviewFailed(true)}
+              onClick={(event) => event.stopPropagation()}
+            />
+          )}
+          <span className="cm-lightbox-count">{safeIndex + 1} / {total}</span>
         </div>
       )}
     </>
@@ -201,6 +218,13 @@ export default function CommunityPostDetail() {
   const fromCommunity = Boolean(
     (location.state as { fromCommunity?: boolean } | null)?.fromCommunity,
   );
+  const searchParams = new URLSearchParams(location.search || '');
+  const stateRecord = (location.state || {}) as Record<string, unknown>;
+  const rawKind = searchParams.get('kind') || (typeof stateRecord.kind === 'string' ? stateRecord.kind : '');
+  const detailKind = safeDecode(rawKind || '');
+  const commentTopicId = safeDecode(searchParams.get('topicId') || (typeof stateRecord.topicId === 'string' ? stateRecord.topicId : ''));
+  const commentBookId = safeDecode(searchParams.get('bookId') || (typeof stateRecord.bookId === 'string' ? stateRecord.bookId : ''));
+  const commentServiceId = safeDecode(searchParams.get('serviceId') || (typeof stateRecord.serviceId === 'string' ? stateRecord.serviceId : ''));
 
   const [post, setPost] = useState<CommunityPost | null>(null);
   const [comments, setComments] = useState<PagedData<PostComment> | null>(null);
@@ -211,7 +235,7 @@ export default function CommunityPostDetail() {
   const [moreError, setMoreError] = useState('');
   const [tick, setTick] = useState(0);
   const moreBusyRef = useRef(false);
-  const detailKey = `${postId}:${tick}`;
+  const detailKey = `${detailKind}:${postId}:${commentTopicId}:${commentBookId}:${commentServiceId}:${tick}`;
   const detailKeyRef = useRef(detailKey);
   detailKeyRef.current = detailKey;
 
@@ -238,7 +262,15 @@ export default function CommunityPostDetail() {
         alive = false;
       };
     }
-    void communityPostDetail({ postId })
+    const detailRequest = detailKind === 'comment'
+      ? communityCommentDetail({
+        commentId: postId,
+        groupId: commentTopicId || undefined,
+        bookId: commentBookId || undefined,
+        serviceId: commentServiceId || undefined,
+      })
+      : communityPostDetail({ postId });
+    void detailRequest
       .then((res) => {
         if (!alive) return;
         setPost(res.post);
@@ -260,9 +292,10 @@ export default function CommunityPostDetail() {
     return () => {
       alive = false;
     };
-  }, [postId, tick]);
+  }, [postId, detailKind, commentTopicId, commentBookId, commentServiceId, tick]);
 
   const loadMoreComments = async (retryMore = false) => {
+    if (detailKind === 'comment') return;
     if (!comments || moreBusyRef.current || !postId) return;
     if (!retryMore && (!comments.hasMore || comments.items.length === 0)) return;
     const key = detailKeyRef.current;
