@@ -96,7 +96,6 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
     const posts = topicPostCount(item);
     const discuss = topicDiscussCount(item);
     const showDiscuss = discuss > 0 && discuss !== posts;
-    const hasFooter = !!(item.authorName || posts > 0 || showDiscuss || item.diggCount > 0);
     const badge = isTopic ? '话题' : '书单';
     return (
       <article
@@ -112,12 +111,13 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
               src={heroCover}
               alt=""
               className="cm-group-hero-img"
+              preventUpscale
               fallback={<CardTextCover item={{ ...item, title }} tone={tone + 1} />}
             />
           ) : (
             <CardTextCover item={{ ...item, title }} tone={tone + 1} />
           )}
-          {searchMode && <span className="cm-kind-badge">{badge}</span>}
+          <span className="cm-kind-badge">{badge}</span>
         </div>
         <div className="pl-card-body">
           {title && (
@@ -149,35 +149,24 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
               ))}
             </ul>
           )}
-          {searchTopic ? (
-            (posts > 0 || showDiscuss) && (
-              <footer className="pl-post-meta">
+          <footer className="pl-post-meta">
+            {item.authorName ? (
+              <span className="pl-post-author">
+                <NameAvatar name={item.authorName} src={item.authorAvatar} size={18} />
+                <span>{item.authorName}</span>
+              </span>
+            ) : <span className="cm-meta-spacer" />}
+            <span className="pl-post-engage">
+              {searchTopic && (posts > 0 || showDiscuss) && (
                 <span className="cm-topic-search-stats">
                   {posts > 0 && <span>{formatCommunityCount(posts)}个帖子</span>}
                   {posts > 0 && showDiscuss && <span className="cm-dot">·</span>}
                   {showDiscuss && <span>{formatCommunityCount(discuss)}人讨论</span>}
                 </span>
-              </footer>
-            )
-          ) : hasFooter ? (
-            <footer className="pl-post-meta">
-              {item.authorName ? (
-                <span className="pl-post-author">
-                  <NameAvatar name={item.authorName} src={item.authorAvatar} size={20} />
-                  <span>{item.authorName}</span>
-                </span>
-              ) : <span className="cm-meta-spacer" />}
-              <span className="pl-post-engage">
-                {posts > 0 && <span className="cm-topic-posts">{formatCommunityCount(posts)}条推书帖</span>}
-                {showDiscuss && posts <= 0 && (
-                  <span aria-label={`讨论 ${discuss}`}><MessageOutlined /> {formatCommunityCount(discuss)}</span>
-                )}
-                {item.diggCount > 0 && (
-                  <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
-                )}
-              </span>
-            </footer>
-          ) : null}
+              )}
+              <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
+            </span>
+          </footer>
         </div>
       </article>
     );
@@ -186,7 +175,6 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
   if (item.type === 'forum') {
     const image = item.cover || item.images[0] || '';
     const title = item.title || item.forumTitle || '';
-    const hasStats = item.diggCount > 0 || item.replyCount > 0;
     const text = cleanCommunityText(item.text);
     return (
       <article
@@ -203,12 +191,13 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
                 src={image}
                 alt=""
                 className="pl-post-media-img"
+                preventUpscale
                 fallback={<CardTextCover item={{ ...item, title }} tone={tone} />}
               />
             ) : (
               <CardTextCover item={{ ...item, title }} tone={tone} />
             )}
-            {searchMode && <span className="cm-kind-badge">圈子</span>}
+            <span className="cm-kind-badge">圈子</span>
           </div>
         )}
         <div className="pl-card-body">
@@ -218,26 +207,20 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
             </h2>
           )}
           {text && <p className="cm-desc">{text}</p>}
-          {(item.authorName || hasStats) && (
-            <footer className="pl-post-meta">
-              {item.authorName ? (
-                <span className="pl-post-author">
-                  <NameAvatar name={item.authorName} src={item.authorAvatar} size={20} />
-                  <span>{item.authorName}</span>
-                </span>
-              ) : <span className="cm-meta-spacer" />}
-              {hasStats && (
-                <span className="pl-post-engage">
-                  {item.diggCount > 0 && (
-                    <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
-                  )}
-                  {item.replyCount > 0 && (
-                    <span aria-label={`讨论 ${item.replyCount}`}><MessageOutlined /> {formatCommunityCount(item.replyCount)}</span>
-                  )}
-                </span>
+          <footer className="pl-post-meta">
+            {item.authorName ? (
+              <span className="pl-post-author">
+                <NameAvatar name={item.authorName} src={item.authorAvatar} size={18} />
+                <span>{item.authorName}</span>
+              </span>
+            ) : <span className="cm-meta-spacer" />}
+            <span className="pl-post-engage">
+              <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
+              {item.replyCount > 0 && (
+                <span aria-label={`讨论 ${item.replyCount}`}><MessageOutlined /> {formatCommunityCount(item.replyCount)}</span>
               )}
-            </footer>
-          )}
+            </span>
+          </footer>
         </div>
       </article>
     );
@@ -250,7 +233,6 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
   const displayTitle = title || text;
   const excerpt = title && text && text !== title ? text : '';
   const tags = item.tags.slice(0, 3);
-  const hasEngagement = item.diggCount > 0;
 
   if (!image) {
     return (
@@ -261,6 +243,9 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
         onClick={open}
         onKeyDown={onKeyDown}
       >
+        <div className="cm-group-hero cm-text-hero">
+          <CardTextCover item={{ ...item, title: displayTitle }} tone={tone} />
+        </div>
         <div className="pl-card-body">
           <div className="cm-text-card">
             {displayTitle && (
@@ -277,21 +262,17 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
               ))}
             </div>
           )}
-          {(item.authorName || hasEngagement) && (
-            <footer className="pl-post-meta">
-              {item.authorName ? (
-                <span className="pl-post-author">
-                  <NameAvatar name={item.authorName} src={item.authorAvatar} size={20} />
-                  <span>{item.authorName}</span>
-                </span>
-              ) : <span className="cm-meta-spacer" />}
-              {hasEngagement && (
-                <span className="pl-post-engage">
-                  <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
-                </span>
-              )}
-            </footer>
-          )}
+          <footer className="pl-post-meta">
+            {item.authorName ? (
+              <span className="pl-post-author">
+                <NameAvatar name={item.authorName} src={item.authorAvatar} size={18} />
+                <span>{item.authorName}</span>
+              </span>
+            ) : <span className="cm-meta-spacer" />}
+            <span className="pl-post-engage">
+              <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
+            </span>
+          </footer>
         </div>
       </article>
     );
@@ -310,6 +291,7 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
           src={image}
           alt=""
           className="pl-post-media-img"
+          preventUpscale
           fallback={<CardTextCover item={item} tone={tone} />}
         />
       </div>
@@ -326,21 +308,17 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
             ))}
           </div>
         )}
-        {(item.authorName || hasEngagement) && (
-          <footer className="pl-post-meta">
-            {item.authorName ? (
-              <span className="pl-post-author">
-                <NameAvatar name={item.authorName} src={item.authorAvatar} size={20} />
-                <span>{item.authorName}</span>
-              </span>
-            ) : <span className="cm-meta-spacer" />}
-            {hasEngagement && (
-              <span className="pl-post-engage">
-                <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
-              </span>
-            )}
-          </footer>
-        )}
+        <footer className="pl-post-meta">
+          {item.authorName ? (
+            <span className="pl-post-author">
+              <NameAvatar name={item.authorName} src={item.authorAvatar} size={18} />
+              <span>{item.authorName}</span>
+            </span>
+          ) : <span className="cm-meta-spacer" />}
+          <span className="pl-post-engage">
+            <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
+          </span>
+        </footer>
       </div>
     </article>
   );

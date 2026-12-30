@@ -7,6 +7,8 @@ interface SafeImageProps {
   className?: string;
   fallback?: ReactNode;
   loading?: 'lazy' | 'eager';
+  /** 原图分辨率低于显示尺寸时不强行放大，交由 CSS 用自然尺寸/contain 展示 */
+  preventUpscale?: boolean;
 }
 
 /**
@@ -19,12 +21,15 @@ export default function SafeImage({
   className,
   fallback = null,
   loading = 'lazy',
+  preventUpscale = false,
 }: SafeImageProps) {
   const resolved = imageSrc(src);
   const [failed, setFailed] = useState(false);
+  const [lowRes, setLowRes] = useState(false);
 
   useEffect(() => {
     setFailed(false);
+    setLowRes(false);
   }, [resolved]);
 
   if (!resolved || failed) return <>{fallback}</>;
@@ -37,6 +42,11 @@ export default function SafeImage({
       loading={loading}
       referrerPolicy="no-referrer"
       draggable={false}
+      data-low-res={lowRes ? 'true' : undefined}
+      onLoad={preventUpscale ? (event) => {
+        const img = event.currentTarget;
+        setLowRes(img.naturalWidth > 0 && img.clientWidth > 0 && img.naturalWidth < img.clientWidth);
+      } : undefined}
       onError={() => setFailed(true)}
     />
   );

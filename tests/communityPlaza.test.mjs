@@ -1226,8 +1226,39 @@ test('搜索 topic 卡：空 JSON 文本过滤、封面固定比例、帖子/讨
   assert.match(cardSource, /cleanCommunityText/);
 
   const css = read('src/styles/community.css');
-  assert.match(css, /\.cm-group-hero[\s\S]*?aspect-ratio: 4 \/ 3/);
+  assert.match(css, /\.cm-group-hero[\s\S]*?aspect-ratio: 3 \/ 4/);
   assert.match(css, /\.cm-group-hero-img[\s\S]*?height: 100%[\s\S]*?object-fit: cover/);
+});
+
+test('Item 135：小红书式紧凑卡片栅格、3:4 封面与全屏图片约束', () => {
+  const css = read('src/styles/community.css');
+  const card = read('src/components/CommunityCard.tsx');
+  const safeImage = read('src/components/SafeImage.tsx');
+  // 多列响应式栅格与居中的三档容器宽度（1280→4 列、1920→5 列、2850→6 列）
+  assert.match(css, /\.cm-feed[\s\S]*?display:\s*grid/);
+  assert.match(css, /grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(214px,\s*1fr\)\)/);
+  assert.match(css, /column-gap:\s*14px/);
+  assert.match(css, /\.mp-page\.pl-page\.cm-page[\s\S]*?max-width:\s*1000px/);
+  assert.match(css, /@media \(min-width: 1600px\)[\s\S]*?max-width:\s*1250px/);
+  assert.match(css, /@media \(min-width: 2200px\)[\s\S]*?max-width:\s*1500px/);
+  // 单卡无边框/无底板/无重阴影，封面 3:4 圆角
+  assert.match(css, /\.pl-card\.cm-card[\s\S]*?border:\s*0[\s\S]*?background:\s*transparent[\s\S]*?box-shadow:\s*none/);
+  assert.match(css, /\.cm-card \.cm-group-hero[\s\S]*?aspect-ratio:\s*3 \/ 4[\s\S]*?border-radius:\s*12px/);
+  // 标题 14px / 行高 1.35 / 最多 2 行
+  assert.match(css, /\.cm-card \.pl-post-title[\s\S]*?font-size:\s*14px[\s\S]*?line-height:\s*1\.35[\s\S]*?-webkit-line-clamp:\s*2/);
+  // 类型角标为封面左上角小半透明胶囊；作者头像 18px
+  assert.match(css, /\.cm-card \.cm-kind-badge[\s\S]*?border-radius:\s*999px/);
+  assert.match(css, /\.cm-card \.pl-post-author \.mp-avatar[\s\S]*?width:\s*18px/);
+  // 热议话题收紧视觉权重
+  assert.match(css, /\.cm-page \.cm-hot-topics[\s\S]*?border-radius:\s*12px/);
+  // 低分辨率图不放大 + lightbox 尺寸约束
+  assert.match(css, /data-low-res='true'[\s\S]*?object-fit:\s*contain/);
+  assert.match(css, /\.cm-lightbox-img[\s\S]*?max-width:\s*100vw[\s\S]*?max-height:\s*100vh[\s\S]*?object-fit:\s*contain/);
+  assert.match(card, /preventUpscale/);
+  assert.match(card, /size=\{18\}/);
+  assert.match(card, /cm-kind-badge/);
+  assert.match(safeImage, /preventUpscale/);
+  assert.match(safeImage, /data-low-res/);
 });
 
 test('话题详情 feed：占位封面帖子保留、字段层级解析与空/分页状态', () => {

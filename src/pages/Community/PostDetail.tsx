@@ -88,6 +88,7 @@ function ImageGallery({ images }: { images: string[] }) {
             <SafeImage
               src={url}
               alt=""
+              preventUpscale
               fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
             />
             {index === 8 && total > 9 && <span className="cm-gallery-more">+{total - 9}</span>}
@@ -513,6 +514,7 @@ export default function CommunityPostDetail() {
                               <SafeImage
                                 src={url}
                                 alt=""
+                                preventUpscale
                                 fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
                               />
                             </span>

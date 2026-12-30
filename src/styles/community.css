@@ -3134,11 +3134,11 @@
 .cm-link-cards .pl-forum-card { width: 100%; text-align: left; color: inherit; }
 .cm-link-cards .pl-forum-card:disabled,
 .cm-topic-hero .pl-forum-card:disabled { cursor: default; opacity: 1; }
-/* Round 2 fix: 搜索/话题卡封面固定 4:3，图片填满，无封面用文字卡 */
+/* Round 2 fix: 搜索/话题卡封面固定 3:4 竖版（Item 135 对齐小红书），图片填满，无封面用文字卡 */
 .cm-group-hero {
   position: relative;
   width: 100%;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 3 / 4;
   overflow: hidden;
   background: var(--bg-card);
 }
@@ -3161,7 +3161,7 @@
   min-height: 0;
 }
 .cm-card-search-topic .cm-group-hero {
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 3 / 4;
 }
 
 /* Item 134: 书友热读榜最终覆盖——横向紧凑竖版书封（3:4），修复旧规则 height:90px + 4列 grid 导致的横切 */
@@ -3213,3 +3213,407 @@
 .cm-related-section .cm-section-head {
   margin-bottom: 10px;
 }
+
+/* ===== Item 135: 社区广场小红书式紧凑卡片 + 宽屏图片尺寸约束 ===== */
+
+/* 页面底色：浅色干净浅米白 / 深色协调，只影响社区页，不动短剧/阅读器/画中画 */
+.content:has(> .mp-page.cm-page) {
+  background: var(--bg-primary);
+}
+.mp-page.pl-page.cm-page {
+  width: 100%;
+  min-width: 0;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding-left: 0;
+  padding-right: 0;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+@media (min-width: 1600px) {
+  .mp-page.pl-page.cm-page { max-width: 1250px; }
+}
+@media (min-width: 2200px) {
+  .mp-page.pl-page.cm-page { max-width: 1500px; }
+}
+.mp-page.pl-page.cm-search-page {
+  max-width: 1000px;
+}
+@media (min-width: 1600px) {
+  .mp-page.pl-page.cm-search-page { max-width: 1250px; }
+}
+@media (min-width: 2200px) {
+  .mp-page.pl-page.cm-search-page { max-width: 1500px; }
+}
+
+/* 卡片栅格：auto-fill 保证 1280→4 列、1920→5 列、2850→6 列，单卡约 238px */
+.cm-feed.pl-feed,
+.cm-feed {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(214px, 1fr));
+  column-gap: 14px;
+  row-gap: 22px;
+  align-items: start;
+  width: 100%;
+  min-width: 0;
+}
+.cm-feed > * {
+  break-inside: auto;
+  margin-bottom: 0;
+  min-width: 0;
+}
+.cm-topic-page .cm-feed {
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+}
+
+/* 骨架屏同步栅格与 3:4 封面 */
+.cm-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(214px, 1fr));
+  column-gap: 14px;
+  row-gap: 22px;
+}
+.cm-skeleton-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.cm-skeleton-media {
+  aspect-ratio: 3 / 4;
+  border-radius: 12px;
+  margin-bottom: 8px;
+}
+.cm-skeleton-line {
+  margin: 0 0 7px;
+}
+
+/* 单卡：无边框、无底板、无重阴影，仅封面 + 文字 + 作者/点赞行 */
+.pl-card.cm-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  transition: transform 0.16s ease;
+}
+.cm-card.clickable {
+  cursor: pointer;
+}
+.cm-card.clickable:hover {
+  transform: translateY(-2px);
+  border-color: transparent;
+  box-shadow: none;
+}
+.cm-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 14px;
+}
+
+/* 封面：竖版 3:4 圆角 12px，不拉伸不变形 */
+.cm-card .pl-post-media,
+.cm-card .cm-group-hero,
+.cm-card .cm-forum-media,
+.cm-card-search-topic .cm-group-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: auto;
+  max-height: none;
+  aspect-ratio: 3 / 4;
+  border-radius: 12px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg-card) 70%, var(--bg-secondary));
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 8%, transparent);
+  border: 0;
+  transition: box-shadow 0.16s ease;
+}
+.cm-card.clickable:hover .pl-post-media,
+.cm-card.clickable:hover .cm-group-hero,
+.cm-card.clickable:hover .cm-forum-media {
+  box-shadow: 0 8px 22px color-mix(in srgb, #000 16%, transparent);
+}
+.cm-card .pl-post-media-img,
+.cm-card .cm-group-hero-img,
+.cm-card .cm-forum-media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: cover;
+  object-position: center;
+  image-rendering: auto;
+}
+/* 低分辨率原图不放大到发糊：按自然尺寸（上限 100%）居中展示 */
+.cm-card .pl-post-media-img[data-low-res='true'],
+.cm-card .cm-group-hero-img[data-low-res='true'],
+.cm-card .cm-forum-media img[data-low-res='true'] {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.cm-card .pl-post-media > .pl-text-cover,
+.cm-card .pl-post-media .pl-text-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.cm-card .pl-text-cover {
+  padding: 14px 12px;
+}
+.cm-card .pl-text-cover-inner {
+  font-size: 15px;
+  line-height: 1.45;
+  font-weight: 700;
+  -webkit-line-clamp: 6;
+  padding: 0;
+}
+
+/* 类型角标：封面左上角小半透明胶囊 */
+.cm-card .cm-kind-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(20, 22, 26, 0.56);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+/* 封面下方文字：标题 14px / 1.35 / 最多 2 行 */
+.cm-card .pl-card-body,
+.cm-card.cm-card-text .pl-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 2px 0;
+  min-width: 0;
+}
+.cm-card .pl-post-title,
+.cm-card .cm-post-title,
+.cm-card .cm-text-card-title {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.cm-card.cm-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.cm-card .cm-text-card {
+  display: block;
+  margin: 0;
+  padding: 0;
+}
+/* 收起重型附加信息，保持卡片紧凑（DOM 保留，搜索统计仍显示） */
+.cm-card .cm-desc,
+.cm-card .cm-card-tags,
+.cm-card .cm-mini-books,
+.cm-card .cm-tags,
+.cm-card .cm-text-card-excerpt {
+  display: none;
+}
+
+/* 作者 / 点赞行：18px 圆头像 + 浅灰昵称，右侧心形 + 数字 */
+.cm-card .pl-post-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  min-height: 18px;
+  border: 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.cm-card .pl-post-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: var(--text-secondary);
+}
+.cm-card .pl-post-author .mp-avatar {
+  width: 18px !important;
+  height: 18px !important;
+  flex: 0 0 18px;
+  font-size: 9px !important;
+  border-radius: 50%;
+  overflow: hidden;
+}
+.cm-card .pl-post-author > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cm-card .pl-post-engage {
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.cm-card .pl-post-engage > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.cm-card .pl-post-engage .anticon {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.cm-card .pl-post-engage .anticon-heart {
+  color: var(--accent-text);
+}
+.cm-card .cm-topic-search-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.cm-card .cm-topic-search-stats .cm-dot {
+  opacity: 0.7;
+}
+
+/* 热议话题 / 热搜入口：保留但收紧视觉权重，不压过内容卡片 */
+.cm-page .cm-hot-topics {
+  margin-bottom: 8px;
+  padding: 9px 12px 5px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  background: color-mix(in srgb, var(--bg-secondary) 42%, transparent);
+  box-shadow: none;
+}
+.cm-page .cm-hot-topics .cm-section-head {
+  margin-bottom: 2px;
+}
+.cm-page .cm-hot-topics .cm-section-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.cm-page .cm-hot-topics .cm-link-btn {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.cm-page .cm-hot-topic-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  column-gap: 18px;
+  gap: 0 18px;
+}
+.cm-page .cm-hot-topic {
+  padding: 6px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+}
+.cm-page .cm-hot-hash {
+  font-size: 13px;
+  color: var(--accent-text);
+}
+.cm-page .cm-hot-topic-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.cm-page .cm-hot-topic-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.cm-page .cm-hotsearch-entry {
+  margin: 6px 0 14px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-secondary) 46%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.cm-page .cm-hotsearch-entry-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.cm-page .cm-hotsearch-entry-sub {
+  font-size: 11.5px;
+}
+
+/* 详情页 / 图集 / 放大预览尺寸约束 */
+.cm-detail-page .cm-gallery {
+  max-width: min(560px, 100%);
+}
+.cm-gallery-cell img[data-low-res='true'],
+.pl-image-cell img[data-low-res='true'] {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.cm-rich-content img {
+  max-width: 100%;
+  height: auto;
+}
+.cm-lightbox {
+  padding: 0;
+}
+.cm-lightbox-img {
+  max-width: 100vw;
+  max-height: 100vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  padding: 28px 56px;
+  box-sizing: border-box;
+  border-radius: 0;
+  box-shadow: none;
+  image-rendering: auto;
+}
+
