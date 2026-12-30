@@ -82,6 +82,29 @@ function toStringList(value: unknown): string[] {
   return out;
 }
 
+// 上游话题卡默认封面（橙色 # 占位图）不是真实封面，不能当封面渲染；
+// 遇到时视为无封面，让卡片回退到文字封面 / 书封。
+const COMMUNITY_PLACEHOLDER_MEDIA_MARKERS = ['img_unlimited_topic_v1', 'img_unlimited_topic'];
+
+export function isPlaceholderCommunityMedia(url: string): boolean {
+  const lower = String(url || '').toLowerCase();
+  return COMMUNITY_PLACEHOLDER_MEDIA_MARKERS.some((marker) => lower.includes(marker));
+}
+
+function cleanRealMedia(raw: unknown): string {
+  const url = cleanMediaUrl(raw);
+  if (!url || isPlaceholderCommunityMedia(url)) return '';
+  return url;
+}
+
+function pickRealMediaUrl(src: Raw, keys: string[]): string {
+  for (const key of keys) {
+    const url = cleanRealMedia(src[key]);
+    if (url) return url;
+  }
+  return '';
+}
+
 function toMediaList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const out: string[] = [];
@@ -89,7 +112,7 @@ function toMediaList(value: unknown): string[] {
     const raw = typeof entry === 'string' || typeof entry === 'number'
       ? toText(entry)
       : pickText(asRecord(entry), ['url', 'imageUrl', 'image_url', 'src', 'thumb', 'cover']);
-    const url = cleanMediaUrl(raw);
+    const url = cleanRealMedia(raw);
     if (url) out.push(url);
   }
   return out;
@@ -777,9 +800,10 @@ export function normalizeCommunityCard(raw: unknown): CommunityCard | null {
   const title = pickText(src, ['title', 'name', 'booklistName', 'booklist_name', 'topicTitle', 'topic_title'])
     || (type === 'forum' ? forumTitle : '');
   const text = cleanCommunityText(pickText(src, ['text', 'abstract', 'summary', 'content', 'desc', 'description']));
-  const cover = cleanMediaUrl(pickAny(src, [
-    'cover', 'coverUrl', 'cover_url', 'topicCover', 'topic_cover', 'image', 'thumb',
-  ]));
+  const cover = pickRealMediaUrl(src, [
+    'cover', 'coverUrl', 'cover_url',
+    'rectangle_cover_url', 'rectangleCoverUrl', 'topicCover', 'topic_cover', 'image', 'thumb',
+  ]);
   const images = toMediaList(pickAny(src, ['images', 'imageList', 'image_list', 'pictures']));
   // 最终防线：过滤只有 id / 计数的空壳卡片，不把空白占位渲染成卡片。
   // post 至少要标题/正文/封面/图片/书卡之一；booklist / topic 还要求真实内容。
@@ -1043,7 +1067,9 @@ export function normalizeCommunityTopic(raw: unknown): CommunityTopic | null {
   const id = pickText(src, ['id', 'topicId', 'topic_id']);
   const title = pickText(src, ['title', 'name']);
   const content = pickText(src, ['content', 'pureContent', 'pure_content']);
-  const cover = cleanMediaUrl(pickAny(src, ['cover', 'topicCover', 'topic_cover']));
+  const cover = pickRealMediaUrl(src, [
+    'cover', 'coverUrl', 'cover_url', 'rectangle_cover_url', 'rectangleCoverUrl', 'topicCover', 'topic_cover',
+  ]);
   if (!id && !title && !content && !cover) return null;
   const highlightTags = toRawList(pickAny(src, ['highlightTags', 'highlight_tags']))
     .map(normalizeHighlightTag)
