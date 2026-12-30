@@ -1351,6 +1351,13 @@ export function communitySearchPath(query: string): string {
   return text ? `${COMMUNITY_SEARCH_PATH}?q=${encodeURIComponent(text)}` : COMMUNITY_SEARCH_PATH;
 }
 
+/** 广场搜索提交词：手动输入优先；空输入时回退到当前展示的默认推荐词 */
+export function resolvePlazaSearchKeyword(input: string, defaultKeyword = ''): string {
+  const manual = toText(input).trim();
+  if (manual) return manual;
+  return toText(defaultKeyword).trim();
+}
+
 /** 搜索空态文案：协议/方法未接入时给出友好说明，不直接把原始错误抛给用户 */
 export function communitySearchEmptyText(message: string): string {
   const raw = toText(message).trim();
