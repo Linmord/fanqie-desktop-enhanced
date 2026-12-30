@@ -244,15 +244,17 @@ export default function CommunityTopicDetail() {
         <>
           <header className="cm-topic-hero">
             <div className="cm-topic-hero-main">
-              {topic.cover && (
-                <div className="cm-topic-hero-thumb">
+              <div className="cm-topic-hero-thumb">
+                {topic.cover ? (
                   <SafeImage
                     src={topic.cover}
                     alt=""
                     fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
                   />
-                </div>
-              )}
+                ) : (
+                  <span className="pl-image-fallback"><PictureOutlined /></span>
+                )}
+              </div>
               <div className="cm-topic-hero-copy">
                 <span className="cm-topic-kicker"><FireOutlined /> 话题</span>
                 <h1 className="cm-topic-hero-title">{topic.title || '话题'}</h1>
