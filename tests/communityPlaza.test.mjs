@@ -300,6 +300,36 @@ test('normalizeCommunityCard：post / booklist / topic 三种类型与缺字段�
   const coverOnly = normalizeCommunityCard({ type: 'topic', id: 't-cover', cover: 'https://img.example.test/t.jpg' });
   assert.equal(coverOnly.type, 'topic');
 
+  // 话题卡：上游默认橙色 # 占位图不能当封面，真实封面取 rectangle_cover_url
+  const placeholderCover = 'https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_unlimited_topic_v1.png';
+  const realTopicCover = 'https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/real~tplv-snk2bdmkp8-super-reso-double-5.heic?lk3s=1';
+  const realTopic = normalizeCommunityCard({
+    type: 'topic',
+    id: 't-real',
+    title: '书荒话题',
+    cover: placeholderCover,
+    rectangle_cover_url: realTopicCover,
+  });
+  assert.equal(realTopic.cover, realTopicCover);
+
+  const placeholderOnlyTopic = normalizeCommunityCard({
+    type: 'topic',
+    id: 't-placeholder-only',
+    title: '只有占位图的话题',
+    cover: placeholderCover,
+    images: [placeholderCover],
+  });
+  assert.equal(placeholderOnlyTopic.cover, '');
+  assert.deepEqual(placeholderOnlyTopic.images, []);
+
+  const placeholderPost = normalizeCommunityCard({
+    type: 'post',
+    id: 'p-placeholder',
+    title: '占位图帖子',
+    images: [placeholderCover, 'https://img.example.test/real.jpg'],
+  });
+  assert.deepEqual(placeholderPost.images, ['https://img.example.test/real.jpg']);
+
   // 默认值：图片卡其余字段仍安全降级
   assert.equal(imageOnly.cover, '');
   assert.equal(imageOnly.authorName, '');
