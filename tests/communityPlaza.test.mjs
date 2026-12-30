@@ -20,6 +20,7 @@ import {
   communityPostPath,
   communitySearchCue,
   communitySearchEmptyText,
+  resolvePlazaSearchKeyword,
   communitySearchParams,
   communitySearchPath,
   communityTopicDetail,
@@ -763,6 +764,30 @@ test('normalizeCommunitySearchCue / communitySearchCue：轮播词归一化，�
   assert.deepEqual(ok, { cues: ['搜索词'], rotateIntervalMs: 2500 });
 });
 
+test('resolvePlazaSearchKeyword：空输入用当前默认推荐词，手动输入优先，无默认词返回空', () => {
+  const cue = '男主是个小孩子，穿女装';
+  // 空输入 + 有默认词（点击搜索 / 回车提交共用表单 submit）：搜当前展示词
+  assert.equal(resolvePlazaSearchKeyword('', cue), cue);
+  assert.equal(resolvePlazaSearchKeyword('   ', cue), cue);
+  assert.equal(resolvePlazaSearchKeyword('', `  ${cue}  `), cue);
+  // 有手动输入：永远手动输入优先（trim 后）
+  assert.equal(resolvePlazaSearchKeyword('  诡舍  ', cue), '诡舍');
+  assert.equal(resolvePlazaSearchKeyword('女装', cue), '女装');
+  // 空输入 + 无默认词（接口失败/无 cue，兜底占位不是推荐词）
+  assert.equal(resolvePlazaSearchKeyword('', ''), '');
+  assert.equal(resolvePlazaSearchKeyword('   ', ''), '');
+  assert.equal(resolvePlazaSearchKeyword('', '   '), '');
+
+  // 广场页把同一个 activeCue 同时用于 placeholder 与提交词，回车走 form onSubmit
+  const page = read('src/pages/Community/index.tsx');
+  assert.match(page, /const activeCue = cues\.length > 0[\s\S]*?\.trim\(\)/);
+  assert.match(page, /const placeholder = activeCue \|\| FALLBACK_SEARCH_PLACEHOLDER/);
+  assert.match(page, /resolvePlazaSearchKeyword\(keyword, activeCue\)/);
+  assert.match(page, /<form className="cm-search cm-plaza-search" role="search" onSubmit=\{submitSearch\}>/);
+  assert.match(page, /<button type="submit" className="cm-search-btn">搜索<\/button>/);
+});
+
+// ---- WS 调用方法与参数 ----
 // ---- WS 调用方法与参数 ----
 
 test('communityApi 调用方法名与参数正确，并归一化返回值', async () => {

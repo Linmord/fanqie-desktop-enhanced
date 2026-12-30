@@ -18,6 +18,7 @@ import {
   communityPostPath,
   communitySearchCue,
   communitySearchPath,
+  resolvePlazaSearchKeyword,
   communityTopicPath,
   DEFAULT_COMMUNITY_TABS,
   formatCommunityCount,
@@ -40,6 +41,13 @@ interface TabCacheEntry {
 
 /** 进程内按 tab 缓存列表与滚动位置：切 tab / 从详情返回不重复拉取 */
 const feedTabCache = new Map<CommunityTabKey, TabCacheEntry>();
+
+const FALLBACK_SEARCH_PLACEHOLDER = '搜索社区内容';
+const SEARCH_CUE_RETRY_DELAY_MS = 1200;
+const SEARCH_CUE_MAX_RETRIES = 2;
+
+/** 进程内缓存搜索框默认推荐词，返回广场时首帧即可与提交词保持一致 */
+let cachedSearchCue: { cues: string[]; rotateIntervalMs: number } | null = null;
 
 function scrollContainer(): HTMLElement | null {
   return document.querySelector<HTMLElement>('.content');
@@ -74,8 +82,8 @@ export default function CommunityPlaza() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState('');
   const [fetchNonce, setFetchNonce] = useState(0);
-  const [cues, setCues] = useState<string[]>([]);
-  const [cueMs, setCueMs] = useState(0);
+  const [cues, setCues] = useState<string[]>(() => cachedSearchCue?.cues ?? []);
+  const [cueMs, setCueMs] = useState(() => cachedSearchCue?.rotateIntervalMs ?? 0);
   const [cueIndex, setCueIndex] = useState(0);
   const [keyword, setKeyword] = useState('');
 
@@ -111,16 +119,31 @@ export default function CommunityPlaza() {
     return () => window.removeEventListener('scroll', sync);
   }, []);
 
-  // 搜索框轮播词：失败静默
+  // 搜索框轮播词：命中缓存直接用；失败有限重试，仍失败则保持兜底占位（不展示 A 搜 B）
   useEffect(() => {
     let alive = true;
-    void communitySearchCue().then((res) => {
-      if (!alive) return;
-      setCues(res.cues);
-      setCueMs(res.rotateIntervalMs);
-    });
+    let retryTimer: number | undefined;
+    let retries = 0;
+    if (cachedSearchCue && cachedSearchCue.cues.length > 0) return undefined;
+    const load = () => {
+      void communitySearchCue().then((res) => {
+        if (!alive) return;
+        if (res.cues.length > 0) {
+          cachedSearchCue = { cues: res.cues, rotateIntervalMs: res.rotateIntervalMs };
+          setCues(res.cues);
+          setCueMs(res.rotateIntervalMs);
+          return;
+        }
+        if (retries < SEARCH_CUE_MAX_RETRIES) {
+          retries += 1;
+          retryTimer = window.setTimeout(load, SEARCH_CUE_RETRY_DELAY_MS);
+        }
+      });
+    };
+    load();
     return () => {
       alive = false;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     };
   }, []);
 
@@ -258,9 +281,12 @@ export default function CommunityPlaza() {
     nav(communitySearchPath(query), { state: { fromCommunity: true } });
   };
 
+  const activeCue = cues.length > 0 ? (cues[cueIndex % cues.length] || '').trim() : '';
+  const placeholder = activeCue || FALLBACK_SEARCH_PLACEHOLDER;
+
   const submitSearch = (event: FormEvent) => {
     event.preventDefault();
-    const query = keyword.trim();
+    const query = resolvePlazaSearchKeyword(keyword, activeCue);
     if (!query) {
       toastInfo('请输入搜索内容');
       return;
@@ -268,8 +294,6 @@ export default function CommunityPlaza() {
     saveCurrentScroll();
     nav(communitySearchPath(query), { state: { fromCommunity: true } });
   };
-
-  const placeholder = cues.length > 0 ? cues[cueIndex % cues.length] : '搜索社区内容';
   const hotTopics = tab === 'common' ? (feed?.hotTopics ?? []).slice(0, 5) : [];
   const hotSearchEntry = feed?.hotSearch ?? { title: '社区热搜榜', subtitle: '看看书友都在搜什么' };
   const showHotSearchEntry = tab === 'common' && hotSearchEntry.available !== false;
