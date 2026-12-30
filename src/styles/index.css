@@ -15,6 +15,7 @@
   --text-primary: #3D3929;
   --text-secondary: #78766D;
   --accent: #C96442;
+  --accent-text: #8F3F26;
   --accent-hover: #B4583A;
   --accent-soft: rgba(201, 100, 66, 0.12);
   --on-accent: #FFFFFF;
@@ -37,6 +38,7 @@
   --text-primary: #E8E6DC;
   --text-secondary: #9C9A92;
   --accent: #D97757;
+  --accent-text: #F08A6C;
   --accent-hover: #E38A6D;
   --accent-soft: rgba(217, 119, 87, 0.16);
   --on-accent: #FFFFFF;
@@ -63,6 +65,7 @@
   --text-secondary: #7A6553;
   --border: #DDCFAF;
   --accent: #A25E2E;
+  --accent-text: #7A451F;
   --accent-hover: #8C4F26;
   --accent-soft: rgba(162, 94, 46, 0.14);
 }
@@ -76,6 +79,7 @@
   --text-secondary: #5A6B5B;
   --border: #ABCDAF;
   --accent: #3F7D4E;
+  --accent-text: #1F5630;
   --accent-hover: #346A41;
   --accent-soft: rgba(63, 125, 78, 0.14);
 }
@@ -89,6 +93,7 @@
   --text-secondary: #5E6A76;
   --border: #BDC9D5;
   --accent: #3F6FA0;
+  --accent-text: #234B73;
   --accent-hover: #345D87;
   --accent-soft: rgba(63, 111, 160, 0.14);
 }
@@ -102,6 +107,7 @@
   --text-secondary: #7A7872;
   --border: #262626;
   --accent: #8FA9C4;
+  --accent-text: #A9C4E0;
   --accent-hover: #A7BFD8;
   --accent-soft: rgba(143, 169, 196, 0.18);
   --on-accent: #0D0D0D;

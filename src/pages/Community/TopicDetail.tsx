@@ -16,8 +16,10 @@ import SafeImage from '@/components/SafeImage';
 import SubpageHeader from '@/components/SubpageHeader';
 import {
   appendCommunityTopicFeedPage,
+  communityCommentPath,
   communityForumPath,
   communityPostPath,
+  hasVisibleRichHtml,
   communitySearchPath,
   communityTopicDetail,
   communityTopicFeed,
@@ -51,9 +53,17 @@ export default function CommunityTopicDetail() {
   const location = useLocation();
   const params = useParams();
   const topicId = safeDecode(params.topicId || '');
-  const fromCommunity = Boolean(
-    (location.state as { fromCommunity?: boolean } | null)?.fromCommunity,
-  );
+  const navState = (location.state || {}) as {
+    fromCommunity?: boolean;
+    kind?: string;
+    tagName?: string;
+    topicType?: number;
+  };
+  const fromCommunity = Boolean(navState.fromCommunity);
+  const topicQuery = new URLSearchParams(location.search || '');
+  const hintKind = safeDecode(topicQuery.get('kind') || navState.kind || '');
+  const hintTagName = safeDecode(topicQuery.get('tagName') || navState.tagName || '');
+  const hintTopicType = Number(topicQuery.get('topicType') || navState.topicType || 0) || 0;
 
   const [detail, setDetail] = useState<CommunityTopicDetailResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -70,6 +80,14 @@ export default function CommunityTopicDetail() {
   const feedRef = useRef(feed);
   feedRef.current = feed;
   const moreBusyRef = useRef(false);
+  const activeKind = detail?.topic?.kind || hintKind;
+  const activeTagName = detail?.topic?.tagName || hintTagName;
+  const activeTopicType = detail?.topic?.topicType || hintTopicType;
+  const feedHint = {
+    kind: activeKind || undefined,
+    tagName: activeTagName || undefined,
+    topicType: activeTopicType || undefined,
+  };
 
   const goBack = () => {
     if (fromCommunity) nav(-1);
@@ -95,7 +113,12 @@ export default function CommunityTopicDetail() {
         alive = false;
       };
     }
-    void communityTopicDetail({ topicId })
+    void communityTopicDetail({
+      topicId,
+      kind: hintKind || undefined,
+      tagName: hintTagName || undefined,
+      topicType: hintTopicType || undefined,
+    })
       .then((res) => {
         if (!alive) return;
         setDetail(res);
@@ -117,7 +140,7 @@ export default function CommunityTopicDetail() {
     return () => {
       alive = false;
     };
-  }, [topicId, tick]);
+  }, [topicId, hintKind, hintTagName, hintTopicType, tick]);
 
   const selectTag = (tagId: string, force = false) => {
     if (!force && tagId === activeTagId) return;
@@ -130,7 +153,7 @@ export default function CommunityTopicDetail() {
     feedRef.current = null;
     setFeedError('');
     setFeedLoading(true);
-    void communityTopicFeed({ topicId, tagId })
+    void communityTopicFeed({ topicId, tagId, ...feedHint })
       .then((res) => {
         if (tagSeqRef.current !== seq) return;
         const nextFeed = res.activeTagId ? res : { ...res, activeTagId: tagId };
@@ -161,6 +184,7 @@ export default function CommunityTopicDetail() {
         tagId: activeTagId,
         offset: current.cursor.offset,
         sessionId: current.cursor.sessionId || undefined,
+        ...feedHint,
       });
       if (tagSeqRef.current !== seq) return;
       const merged = appendCommunityTopicFeedPage(current, res);
@@ -180,7 +204,17 @@ export default function CommunityTopicDetail() {
 
   const openCard = (item: CommunityCard) => {
     if (item.type === 'post') {
-      if (item.id) nav(communityPostPath(item.id), { state: { fromCommunity: true } });
+      if (!item.id) return;
+      if (item.kind === 'comment') {
+        nav(communityCommentPath({
+          id: item.id,
+          groupId: item.groupId,
+          bookId: item.bookId,
+          serviceId: item.serviceId,
+        }), { state: { fromCommunity: true } });
+        return;
+      }
+      nav(communityPostPath(item.id), { state: { fromCommunity: true } });
       return;
     }
     if (item.type === 'forum') {
@@ -188,7 +222,16 @@ export default function CommunityTopicDetail() {
       if (forumId) nav(communityForumPath(forumId));
       return;
     }
-    if (item.id) nav(communityTopicPath(item.id), { state: { fromCommunity: true } });
+    if (item.id) {
+      nav(communityTopicPath(item.id), {
+        state: {
+          fromCommunity: true,
+          kind: item.kind || undefined,
+          tagName: item.tagName || undefined,
+          topicType: item.topicType || undefined,
+        },
+      });
+    }
   };
 
   const topic = detail?.topic || null;
@@ -196,6 +239,7 @@ export default function CommunityTopicDetail() {
   const rankBooks = detail?.rankBooks;
   const showRank = Boolean(rankBooks && rankBooks.show && rankBooks.books.length > 0);
   const richHtml = topic?.richContent?.html || '';
+  const showRichContent = hasVisibleRichHtml(richHtml);
   const searchQuery = (topic?.title || '').trim();
   const forum = topic?.forum || null;
   const forumStats = forum ? [
@@ -244,15 +288,17 @@ export default function CommunityTopicDetail() {
         <>
           <header className="cm-topic-hero">
             <div className="cm-topic-hero-main">
-              {topic.cover && (
-                <div className="cm-topic-hero-thumb">
+              <div className="cm-topic-hero-thumb">
+                {topic.cover ? (
                   <SafeImage
                     src={topic.cover}
                     alt=""
                     fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
                   />
-                </div>
-              )}
+                ) : (
+                  <span className="pl-image-fallback"><PictureOutlined /></span>
+                )}
+              </div>
               <div className="cm-topic-hero-copy">
                 <span className="cm-topic-kicker"><FireOutlined /> 话题</span>
                 <h1 className="cm-topic-hero-title">{topic.title || '话题'}</h1>
@@ -271,7 +317,7 @@ export default function CommunityTopicDetail() {
               </div>
             </div>
 
-            {richHtml && (
+            {showRichContent && (
               <div
                 className="cm-rich-content"
                 // 已由 buildTopicRichContent 做白名单标签清洗、属性剥离与图片占位替换
@@ -399,22 +445,42 @@ export default function CommunityTopicDetail() {
           ) : feedError && !feed ? (
             <ErrorRetry message={feedError} onRetry={() => selectTag(activeTagId, true)} />
           ) : feed && feed.items.length === 0 ? (
-            <div className="empty-state mp-empty cm-topic-empty">
-              <FireOutlined className="mp-empty-icon" />
-              <p>暂无内容，去看看相关搜索</p>
-              {searchQuery && (
-                <button
-                  type="button"
-                  className="mp-load-more"
-                  onClick={() => nav(communitySearchPath(searchQuery), { state: { fromCommunity: true } })}
-                >
-                  <SearchOutlined /> 搜索「{searchQuery}」
-                </button>
+            <>
+              {feed.related.length > 0 && (
+                <section className="cm-related-section" aria-label="相关话题">
+                  <header className="cm-section-head">
+                    <h2 className="cm-section-title"><FireOutlined /> 相关话题</h2>
+                  </header>
+                  <div className="pl-feed cm-feed">
+                    {feed.related.map((item, index) => (
+                      <CommunityCardView
+                        key={`related:${item.type}:${item.id || item.title}:${index}`}
+                        item={item}
+                        tone={index}
+                        clickable={!!item.id}
+                        onOpen={openCard}
+                      />
+                    ))}
+                  </div>
+                </section>
               )}
-              <button type="button" className="cm-link-btn" onClick={() => selectTag(activeTagId, true)}>
-                刷新看看
-              </button>
-            </div>
+              <div className="empty-state mp-empty cm-topic-empty">
+                <FireOutlined className="mp-empty-icon" />
+                <p>{feed.kind === 'tag' ? '该标签下暂无帖子，先看看相关话题' : '暂无内容，去看看相关搜索'}</p>
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className="mp-load-more"
+                    onClick={() => nav(communitySearchPath(searchQuery), { state: { fromCommunity: true } })}
+                  >
+                    <SearchOutlined /> 搜索「{searchQuery}」
+                  </button>
+                )}
+                <button type="button" className="cm-link-btn" onClick={() => selectTag(activeTagId, true)}>
+                  刷新看看
+                </button>
+              </div>
+            </>
           ) : feed ? (
             <>
               <div className="pl-feed cm-feed">

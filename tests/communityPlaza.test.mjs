@@ -1229,3 +1229,137 @@ test('搜索 topic 卡：空 JSON 文本过滤、封面固定比例、帖子/讨
   assert.match(css, /\.cm-group-hero[\s\S]*?aspect-ratio: 4 \/ 3/);
   assert.match(css, /\.cm-group-hero-img[\s\S]*?height: 100%[\s\S]*?object-fit: cover/);
 });
+
+test('话题详情 feed：占位封面帖子保留、字段层级解析与空/分页状态', () => {
+  const placeholder = 'https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/img_unlimited_topic_v1.png';
+  const feed = normalizeCommunityTopicFeed({
+    items: [
+      {
+        type: 'post',
+        id: '7723078669249511961',
+        title: '只有占位封面的帖子',
+        text: '正文仍在，不应因为封面是占位图而消失',
+        cover: placeholder,
+        images: [placeholder],
+        authorName: '番茄小说团队',
+        replyCount: 1436,
+        diggCount: 4423,
+      },
+      {
+        type: 'post',
+        id: '7723744705988559422',
+        title: '真实封面帖子',
+        cover: 'https://img.example.test/real-cover.jpg',
+      },
+    ],
+    cursor: { offset: 20, sessionId: 'sess-tag' },
+    hasMore: true,
+    total: 40062,
+    active_tag_id: '1',
+  });
+  assert.equal(feed.items.length, 2);
+  assert.equal(feed.items[0].id, '7723078669249511961');
+  assert.equal(feed.items[0].cover, '');
+  assert.deepEqual(feed.items[0].images, []);
+  assert.equal(feed.items[0].authorName, '番茄小说团队');
+  assert.equal(feed.items[1].cover, 'https://img.example.test/real-cover.jpg');
+  assert.equal(feed.cursor.offset, 20);
+  assert.equal(feed.cursor.sessionId, 'sess-tag');
+  assert.equal(feed.hasMore, true);
+  assert.equal(feed.total, 40062);
+
+  const detail = normalizeCommunityTopicDetail({
+    topic: {
+      topic_id: '7719440360980038195',
+      title: '我的年度故事有点东西',
+      cover: placeholder,
+      comment_count: 40062,
+      highlight_tags: null,
+      tags: ['年度报告'],
+    },
+    rankBooks: { show: false, books: [] },
+    feed: {
+      items: [{ type: 'post', id: 'p-detail-1', title: '详情首屏帖子' }],
+      cursor: { offset: 20, sessionId: 'sess-detail' },
+      hasMore: true,
+      total: 40062,
+      activeTagId: '1',
+    },
+  });
+  assert.equal(detail.topic.id, '7719440360980038195');
+  assert.equal(detail.topic.title, '我的年度故事有点东西');
+  assert.equal(detail.topic.cover, '');
+  assert.equal(detail.topic.commentCount, 40062);
+  assert.deepEqual(detail.topic.highlightTags, []);
+  assert.equal(detail.feed.items.length, 1);
+  assert.equal(detail.feed.items[0].id, 'p-detail-1');
+  assert.equal(detail.feed.cursor.offset, 20);
+  assert.equal(detail.feed.hasMore, true);
+
+  const empty = normalizeCommunityTopicFeed({
+    items: [],
+    cursor: { offset: 20, sessionId: 'sess-empty' },
+    hasMore: true,
+    total: 0,
+    activeTagId: '2',
+  }, '2');
+  assert.equal(empty.items.length, 0);
+  assert.equal(empty.hasMore, false);
+  assert.equal(empty.activeTagId, '2');
+
+  const page2 = normalizeCommunityTopicFeed({
+    items: [{ type: 'post', id: 'p-page-2', title: '第二页帖子' }],
+    cursor: { offset: 40, sessionId: 'sess-tag' },
+    hasMore: true,
+    total: 40062,
+    activeTagId: '1',
+  });
+  const merged = appendCommunityTopicFeedPage(feed, page2);
+  assert.equal(merged.items.length, 3);
+  assert.equal(merged.cursor.offset, 40);
+  assert.equal(merged.hasMore, true);
+
+  const duplicate = appendCommunityTopicFeedPage(feed, normalizeCommunityTopicFeed({
+    items: [{ type: 'post', id: '7723078669249511961', title: '重复' }],
+    cursor: { offset: 20, sessionId: 'sess-tag' },
+    hasMore: true,
+    total: 40062,
+  }));
+  assert.equal(duplicate.items.length, 2);
+  assert.equal(duplicate.hasMore, false);
+
+  const topicPage = read('src/pages/Community/TopicDetail.tsx');
+  assert.match(topicPage, /cm-topic-hero-thumb[\s\S]*?topic\.cover \?[\s\S]*?pl-image-fallback/);
+});
+
+test('主题强调文字 --accent-text 对比度 >= 4.5 且 community.css 小字已切换', () => {
+  const indexCss = read('src/styles/index.css');
+  const communityCss = read('src/styles/community.css');
+  const luminance = (hex) => {
+    const channels = hex.replace('#', '').match(/../g).map((part) => parseInt(part, 16) / 255);
+    const linear = channels.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  };
+  const contrast = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const themes = [
+    ['#8F3F26', ['#FAF9F5', '#F0EEE6', '#E8E6DC']],
+    ['#F08A6C', ['#262624', '#1F1E1D', '#30302E']],
+    ['#7A451F', ['#F4ECD8', '#EADFC6', '#E2D5B8']],
+    ['#1F5630', ['#CCE8CF', '#BCDCC0', '#B0D2B4']],
+    ['#234B73', ['#DCE4EC', '#CED8E2', '#C2CDD9']],
+    ['#A9C4E0', ['#000000', '#0D0D0D', '#1A1A1A']],
+  ];
+  for (const [fg, backgrounds] of themes) {
+    assert.ok(indexCss.includes(`--accent-text: ${fg};`), `missing --accent-text: ${fg}`);
+    for (const bg of backgrounds) {
+      assert.ok(contrast(fg, bg) >= 4.5, `${fg} on ${bg} contrast ${contrast(fg, bg).toFixed(2)} < 4.5`);
+    }
+  }
+  assert.ok(!/(^|[^-])color:\s*var\(--accent\);/.test(communityCss), 'community.css small text still uses --accent');
+  assert.ok(communityCss.includes('color: var(--accent-text);'));
+  assert.match(communityCss, /border-color:\s*var\(--accent\)/);
+  assert.match(communityCss, /background:[^;]*var\(--accent-soft\)/);
+});
