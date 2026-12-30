@@ -55,3 +55,38 @@ test('主流程已移除 document PiP 请求、样式镜像与标题栏提示死
   assert.match(media, /disablePictureInPicture = false/);
   assert.match(media, /pictureInPictureElement/, '换集/换源时原 video 仍在 PiP 中要原地复用');
 });
+
+test('缩放热区层级低于工具栏/进度条，旧壳按能力降级且不占 Tab 焦点', () => {
+  const css = readFileSync(new URL('../src/styles/drama-theater.css', import.meta.url), 'utf8');
+  const zIndexFor = (selector) => {
+    let from = 0;
+    for (;;) {
+      const at = css.indexOf(selector, from);
+      assert.ok(at >= 0, `缺少带 z-index 的样式块 ${selector}`);
+      const open = css.indexOf('{', at);
+      const close = css.indexOf('}', open);
+      const match = css.slice(open, close).match(/z-index:\s*(\d+)/);
+      if (match) return Number(match[1]);
+      from = at + selector.length;
+    }
+  };
+  const handleZ = zIndexFor('.drama-pip-resize-handle {');
+  const edgeZ = zIndexFor('.drama-pip-resize-edge {');
+  const toolsZ = zIndexFor('.drama-pip-tools {');
+  const seekZ = zIndexFor('.drama-pip-series-seek {');
+  assert.ok(toolsZ > handleZ, `工具栏 z=${toolsZ} 应高于角热区 z=${handleZ}，关闭按钮不被抢点击`);
+  assert.ok(seekZ > handleZ, `进度条 z=${seekZ} 应高于角热区 z=${handleZ}，进度条两端可点`);
+  assert.ok(handleZ > zIndexFor('.drama-pip-drag {'), '角热区应高于拖动条，拉左上角不是拖窗');
+  assert.ok(handleZ > edgeZ, '角热区应高于边热区');
+
+  const controls = readFileSync(new URL('../src/components/DramaControls/index.tsx', import.meta.url), 'utf8');
+  assert.match(controls, /tabIndex=\{-1\}/, '缩放热区 button 不进入 Tab 焦点序列');
+  assert.match(controls, /pipResizeCapabilities\(goPipBridge\(\)\)/, '按壳能力决定热区');
+  assert.match(controls, /if \(!caps\.legacyResize\) return null;/, '旧壳无 SE 桥时不渲染热区');
+  assert.equal(
+    controls.includes("edge === 'nw' || edge === 'ne' || edge === 'sw' || edge === 'se'"),
+    false,
+    '旧壳不再把 NW/NE/SW 回退到固定右下角缩放入口',
+  );
+  assert.match(controls, /if \(edge === 'se'\) \{\s*bridge\.goPipResize\?\.\(\);/, '旧壳回退仅保留 SE');
+});

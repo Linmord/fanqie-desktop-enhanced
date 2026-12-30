@@ -46,7 +46,7 @@ import {
   type SeekPreviewTarget,
 } from '@/services/dramaSeekPreview';
 import { DramaSeekPreviewLoader } from '@/services/dramaSeekPreviewLoader';
-import { applyRemotePipQuality, clampPipRate } from '@/services/dramaPipLogic';
+import { SHELL_READY_EVENT, applyRemotePipQuality, clampPipRate, pipResizeCapabilities, type PipResizeCapabilities } from '@/services/dramaPipLogic';
 import { broadcastPipPrefs, onPipSyncFromOtherWindow } from '@/stores/dramaPip';
 import { useAccount } from '@/stores/account';
 import { usePlayerVolume } from '@/stores/playerVolume';
@@ -286,13 +286,55 @@ const PIP_EDGE_HANDLES: { edge: Extract<PipResizeEdge, 'n' | 's' | 'e' | 'w'>; l
   { edge: 'w', label: '左边缘缩放', title: '拖动左边缘调整大小' },
 ];
 
+function readPipResizeCapabilities(): PipResizeCapabilities {
+  return pipResizeCapabilities(goPipBridge());
+}
+
+function samePipResizeCapabilities(a: PipResizeCapabilities, b: PipResizeCapabilities): boolean {
+  return a.edgeResize === b.edgeResize && a.legacyResize === b.legacyResize;
+}
+
 function PipResizeHandles({ onResize }: { onResize: (edge: PipResizeEdge, e: ReactPointerEvent<HTMLButtonElement>) => void }) {
+  const [caps, setCaps] = useState<PipResizeCapabilities>(readPipResizeCapabilities);
+  useEffect(() => {
+    const sync = () => {
+      const next = readPipResizeCapabilities();
+      setCaps((prev) => (samePipResizeCapabilities(prev, next) ? prev : next));
+    };
+    sync();
+    window.addEventListener(SHELL_READY_EVENT, sync);
+    // 壳端桥可能晚于首渲染注入（pipBridgeJS），短轮询确保能力同步后热区出现。
+    const timer = window.setInterval(sync, 250);
+    const stop = window.setTimeout(() => window.clearInterval(timer), 4000);
+    return () => {
+      window.removeEventListener(SHELL_READY_EVENT, sync);
+      window.clearInterval(timer);
+      window.clearTimeout(stop);
+    };
+  }, []);
+
+  // 旧壳只有固定右下角缩放：只显示 SE 热区，避免 NW/NE/SW 反向缩放或四边热区无动作（评审 P2-5）。
+  if (!caps.edgeResize) {
+    if (!caps.legacyResize) return null;
+    return (
+      <button
+        type="button"
+        tabIndex={-1}
+        className="drama-pip-resize-handle se"
+        aria-label="右下角缩放"
+        title="拖动右下角调整大小"
+        onPointerDown={(e) => onResize('se', e)}
+      />
+    );
+  }
+
   return (
     <>
       {PIP_CORNER_HANDLES.map((h) => (
         <button
           key={h.edge}
           type="button"
+          tabIndex={-1}
           className={`drama-pip-resize-handle ${h.edge}`}
           aria-label={h.label}
           title={h.title}
@@ -303,6 +345,7 @@ function PipResizeHandles({ onResize }: { onResize: (edge: PipResizeEdge, e: Rea
         <button
           key={h.edge}
           type="button"
+          tabIndex={-1}
           className={`drama-pip-resize-edge ${h.edge}`}
           aria-label={h.label}
           title={h.title}
@@ -1980,8 +2023,8 @@ export function DramaPipOverlay({
       bridge.goPipResizeFrom(edge, pipAspectRatio());
       return;
     }
-    // 旧版桌面壳只有右下角单角桥：四角退回旧入口，边缘不支持。
-    if (edge === 'nw' || edge === 'ne' || edge === 'sw' || edge === 'se') {
+    // 旧版桌面壳只有右下角单角桥：其他热区已按能力隐藏，这里只兜底 SE。
+    if (edge === 'se') {
       bridge.goPipResize?.();
     }
   };

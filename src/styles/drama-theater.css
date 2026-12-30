@@ -5164,7 +5164,9 @@ body:has(.drama-page.theater-mode) .app-fullscreen-hotzone-hint {
   position: absolute;
   top: 10px;
   right: 10px;
-  z-index: 7;
+  /* 高于角/边缩放热区：右上角关闭按钮与角热区重叠的 6px 由按钮接管，
+     点击关闭按钮始终关窗，最外圈非按钮区域仍可拖动缩放（评审 P2-4）。 */
+  z-index: 10;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -5187,7 +5189,8 @@ body:has(.drama-page.theater-mode) .app-fullscreen-hotzone-hint {
   right: 10px;
   bottom: 10px;
   left: 10px;
-  z-index: 7;
+  /* 高于底部两角热区：进度条两端优先接收点击，最外圈 10px 边带仍可缩放（评审 P2-4）。 */
+  z-index: 10;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -5288,7 +5291,7 @@ body:has(.drama-page.theater-mode) .app-fullscreen-hotzone-hint {
   position: absolute;
   top: 52px;
   right: 10px;
-  z-index: 8;
+  z-index: 12;
   display: grid;
   grid-template-columns: repeat(4, 40px);
   gap: 5px;
@@ -5412,7 +5415,8 @@ body:has(.drama-page.theater-mode) .app-fullscreen-hotzone-hint {
   pointer-events: none;
 }
 
-/* 画中画无边框小窗：四角 + 四边缩放热区（独立 WebView2 窗口内由前端热区接管鼠标，再调 Go 原生 SetWindowPos 等比缩放） */
+/* 画中画无边框小窗：四角 + 四边缩放热区（独立 WebView2 窗口内由前端热区接管鼠标，再调 Go 原生 SetWindowPos 等比缩放）。
+   角/边 z-index 低于工具栏与全剧进度条，保证关闭按钮与进度条可点；窗口最外圈边带仍归缩放热区。 */
 .drama-pip-resize-handle,
 .drama-pip-resize-edge {
   position: absolute;
