@@ -19,6 +19,8 @@ import {
   parseVolumeEnvelope,
   pipAspectRatio,
   pipEntryModeFor,
+  pipResizeCapabilities,
+  pipResizeEdgesForCapabilities,
   resizePipFromCorner,
   shouldApplyVolumeEnvelope,
   shouldEnterInPagePipOnLeave,
@@ -336,4 +338,17 @@ test('画中画画质回调经 ref 取最新值，首次渲染的旧闭包不会
   assert.equal(applyRemotePipQuality(ref, undefined), false);
   assert.equal(applyRemotePipQuality({ current: null }, '720p'), false);
   assert.equal(calls.length, 2);
+});
+
+test('缩放能力降级：新壳全 8 方向，旧壳只保留 SE，无桥不显示热区', () => {
+  const fresh = pipResizeCapabilities({ goPipResizeFrom: () => undefined, goPipResize: () => undefined });
+  assert.deepEqual(fresh, { edgeResize: true, legacyResize: true });
+  assert.deepEqual(pipResizeEdgesForCapabilities(fresh), ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w']);
+
+  const legacy = pipResizeCapabilities({ goPipResize: () => undefined });
+  assert.deepEqual(legacy, { edgeResize: false, legacyResize: true });
+  assert.deepEqual(pipResizeEdgesForCapabilities(legacy), ['se'], '旧壳只有固定 SE 缩放桥，不能显示会反向/无动作的热区');
+
+  assert.deepEqual(pipResizeEdgesForCapabilities(pipResizeCapabilities(null)), []);
+  assert.deepEqual(pipResizeCapabilities(undefined), { edgeResize: false, legacyResize: false });
 });

@@ -279,6 +279,32 @@ export function hasNativePipBridge(win: { goPipOpen?: unknown } | null | undefin
   return !!win && typeof win.goPipOpen === 'function';
 }
 
+export type PipResizeCapabilities = {
+  /** 新壳支持任意角/边等比缩放（goPipResizeFrom） */
+  edgeResize: boolean;
+  /** 旧壳只支持固定右下角缩放（goPipResize） */
+  legacyResize: boolean;
+};
+
+/** 根据桌面壳实际暴露的缩放桥判断可用能力，旧壳只降级到右下角，不展示无效热区。 */
+export function pipResizeCapabilities(
+  bridge: { goPipResizeFrom?: unknown; goPipResize?: unknown } | null | undefined,
+): PipResizeCapabilities {
+  return {
+    edgeResize: !!bridge && typeof bridge.goPipResizeFrom === 'function',
+    legacyResize: !!bridge && typeof bridge.goPipResize === 'function',
+  };
+}
+
+export type PipResizeEdgeName = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
+
+/** 当前壳能力下应显示的缩放热区：新壳全 8 个；旧壳仅 SE；无桥不显示。 */
+export function pipResizeEdgesForCapabilities(caps: PipResizeCapabilities): PipResizeEdgeName[] {
+  if (caps.edgeResize) return ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w'];
+  if (caps.legacyResize) return ['se'];
+  return [];
+}
+
 export interface PipBridgeEventTarget {
   addEventListener(type: string, listener: () => void): void;
   removeEventListener(type: string, listener: () => void): void;
