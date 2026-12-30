@@ -381,6 +381,8 @@ export const ws: NativeAPI = {
   dramaCommentAdd: (targetId, kind, seriesId, text, score = 0, watchSeconds = 0) =>
     call<unknown>('dramaCommentAdd', { targetId, kind, seriesId, text, score, watchSeconds }),
   dramaCommentDelete: (commentId, serviceId) => call<unknown>('dramaCommentDelete', { commentId, serviceId }),
+  dramaCommentDigg: (commentId, serviceId, like) =>
+    call<unknown>('dramaCommentDigg', { commentId, serviceId, like }),
   dramaDanmakuAdd: (videoId, seriesId, text, offset = 0) =>
     call<unknown>('dramaDanmakuAdd', { videoId, seriesId, text, offset }),
   dramaReplyAdd: (groupId, rootId, toUserId, toReplyId, text) =>

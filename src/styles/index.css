@@ -3464,6 +3464,14 @@ body.drama-fullscreen .sidebar-recent-body {
   color: var(--accent);
 }
 
+.cmt-digg:disabled {
+  cursor: default;
+}
+
+.cmt-digg.busy {
+  opacity: 0.6;
+}
+
 .comment-drawer .ant-drawer-footer {
   padding: 12px 20px;
 }
