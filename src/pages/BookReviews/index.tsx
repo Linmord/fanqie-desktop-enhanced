@@ -5,7 +5,13 @@ import ErrorRetry from '@/components/ErrorRetry';
 import InlineLoading from '@/components/InlineLoading';
 import ReviewCard from '@/components/ReviewCard';
 import * as api from '@/services/api';
-import { humanizeError } from '@/utils/toast';
+import { humanizeError, toastError } from '@/utils/toast';
+import {
+  applyOptimisticReviewLike,
+  applyReviewLikeResult,
+  replaceReviewById,
+  reviewDetailPath,
+} from '@/utils/reviewInteractions';
 import {
   DEFAULT_REVIEW_SORT,
   REVIEW_PAGE_SIZE,
@@ -41,9 +47,11 @@ export default function BookReviews() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [moreError, setMoreError] = useState('');
+  const [likePending, setLikePending] = useState<Set<string>>(() => new Set());
 
   const seqRef = useRef(0);
   const reviewsRef = useRef<BookReview[]>([]);
+  const likePendingRef = useRef<Set<string>>(new Set());
 
   // 顶部书名与评分摘要：两个 RPC 互相独立，任意一个失败都只用另一个降级展示
   useEffect(() => {
@@ -127,6 +135,37 @@ export default function BookReviews() {
       if (seq === seqRef.current) setLoadingMore(false);
     }
   }, [id, sort, cursor, hasMore, loadingMore]);
+
+  const replaceReview = useCallback((next: BookReview) => {
+    const nextList = replaceReviewById(reviewsRef.current, next);
+    reviewsRef.current = nextList;
+    setReviews(nextList);
+  }, []);
+
+  const toggleLike = useCallback(async (review: BookReview) => {
+    const bookId = review.bookId || id;
+    if (!bookId || !review.id || likePendingRef.current.has(review.id)) return;
+    const nextLiked = review.liked !== true;
+    likePendingRef.current.add(review.id);
+    setLikePending(new Set(likePendingRef.current));
+    replaceReview(applyOptimisticReviewLike(review, nextLiked));
+    try {
+      const res = await api.bookReviewLike(bookId, review.id, nextLiked);
+      replaceReview(applyReviewLikeResult(review, res, nextLiked));
+    } catch (err) {
+      replaceReview(review);
+      toastError(err, '点赞失败，请稍后重试');
+    } finally {
+      likePendingRef.current.delete(review.id);
+      setLikePending(new Set(likePendingRef.current));
+    }
+  }, [id, replaceReview]);
+
+  const openReview = useCallback((review: BookReview) => {
+    const bookId = review.bookId || id;
+    if (!bookId || !review.id) return;
+    nav(reviewDetailPath(bookId, review.id), { state: { review: { ...review, bookId } } });
+  }, [id, nav]);
 
   const score = pickReviewScore(book?.score, summary);
   const count = reviewCountOf(summary) ?? (typeof book?.scoreCount === 'number' ? book.scoreCount : null);
@@ -215,7 +254,13 @@ export default function BookReviews() {
         <>
           <div className="reviews-list">
             {reviews.map((review) => (
-              <ReviewCard key={review.id} review={review} />
+              <ReviewCard
+                key={review.id}
+                review={review}
+                onLike={(item) => void toggleLike(item)}
+                likedPending={likePending.has(review.id)}
+                onOpen={openReview}
+              />
             ))}
           </div>
           <div className="reviews-footer">

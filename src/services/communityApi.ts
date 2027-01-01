@@ -477,6 +477,9 @@ export interface CommunityCard {
   text: string;
   authorName: string;
   authorAvatar: string;
+  /** 作者 userId（r2 后端曝光，用于跳转 /user/:userId） */
+  authorId: string;
+  userId: string;
   cover: string;
   images: string[];
   replyCount: number;
@@ -542,6 +545,9 @@ export interface CommunityPost {
   postType: string;
   authorName: string;
   authorAvatar: string;
+  /** 作者 userId（r2 后端曝光） */
+  authorId: string;
+  userId: string;
   time: number;
   replyCount: number;
   diggCount: number;
@@ -625,6 +631,12 @@ export interface HotSearchItem {
   isHot: boolean;
   label: string;
   schema: string;
+  /** r2 后端从 schema 解析出的社区热搜搜索上下文 */
+  query: string;
+  tabType: number;
+  searchSource: string;
+  source: number;
+  topicId: string;
 }
 
 export interface CommunitySearchResult {
@@ -634,6 +646,9 @@ export interface CommunitySearchResult {
   nextOffset: number;
   total: number;
   message: string;
+  source?: string;
+  searchSource?: string;
+  tabType?: number;
 }
 
 export interface CommunityHotSearchResult {
@@ -831,10 +846,14 @@ export function normalizeCommunityCard(raw: unknown): CommunityCard | null {
   const tagName = pickText(src, ['tagName', 'tag_name', 'tag_topic_tag', 'tagTopicTag']);
   const explicitKind = pickText(src, ['kind', 'detailType', 'detail_type']);
   const kind = explicitKind || (type === 'topic' ? ((topicType === 16 || tagName) ? 'tag' : 'topic') : type);
+  const authorId = pickText(src, ['authorId', 'author_id', 'userId', 'user_id'])
+    || pickText(author, ['userId', 'user_id', 'id']);
   return {
     type,
     id,
     kind,
+    authorId,
+    userId: authorId,
     topicType,
     tagName,
     groupId: pickText(src, ['groupId', 'group_id', 'topicId', 'topic_id']),
@@ -1057,6 +1076,8 @@ export function normalizeCommunityPost(raw: unknown): CommunityPost | null {
   if (!id && !title && !text && !pureContent && images.length === 0 && books.length === 0) {
     return null;
   }
+  const postAuthorId = pickText(src, ['authorId', 'author_id', 'userId', 'user_id'])
+    || pickText(author, ['userId', 'user_id', 'id']);
   return {
     id,
     title,
@@ -1065,6 +1086,8 @@ export function normalizeCommunityPost(raw: unknown): CommunityPost | null {
     postType: pickText(src, ['postType', 'post_type']),
     authorName: pickText(src, ['authorName', 'author_name']) || pickText(author, ['nickname', 'nickName', 'name', 'userName', 'user_name']),
     authorAvatar: cleanMediaUrl(pickText(src, ['authorAvatar', 'author_avatar']) || pickText(author, ['avatar', 'avatarUrl', 'avatar_url', 'thumb'])),
+    authorId: postAuthorId,
+    userId: postAuthorId,
     time: toCount(pickAny(src, ['time', 'createTime', 'create_time', 'publishTime', 'publish_time'])),
     replyCount: toCount(pickAny(src, ['replyCount', 'reply_count', 'commentCount', 'comment_count'])),
     diggCount: toCount(pickAny(src, ['diggCount', 'digg_count', 'likeCount', 'like_count'])),
@@ -1206,11 +1229,37 @@ export function normalizeCommunityTopicDetail(raw: unknown): CommunityTopicDetai
   };
 }
 
+/** 从热搜条目 schema（dragon1967://search?directQueryWord=...&directTabType=4&search_source=rank_list&source=59）解析社区搜索上下文 */
+export function parseHotSearchSchema(schema: unknown): {
+  query: string;
+  tabType: number;
+  searchSource: string;
+  source: number;
+} {
+  const text = toText(schema).trim();
+  const out = { query: '', tabType: 0, searchSource: '', source: 0 };
+  const idx = text.indexOf('?');
+  if (idx < 0) return out;
+  const qs = text.slice(idx + 1).split('#')[0];
+  try {
+    const params = new URLSearchParams(qs);
+    out.query = (params.get('directQueryWord') || params.get('query') || params.get('q') || '').trim();
+    out.tabType = toCount(params.get('directTabType') || params.get('tabType') || '');
+    out.searchSource = (params.get('search_source') || params.get('searchSource') || '').trim();
+    out.source = toCount(params.get('source') || '');
+  } catch {
+    /* 非法 query 忽略，回退标题 */
+  }
+  return out;
+}
+
 export function normalizeHotSearchItem(raw: unknown): HotSearchItem | null {
   const src = asRecord(raw);
   if (Object.keys(src).length === 0) return null;
   const title = pickText(src, ['title', 'keyword', 'word', 'name', 'tag_title', 'tagTitle']);
   if (!title) return null;
+  const schema = pickText(src, ['schema', 'url', 'jumpUrl', 'jump_url']);
+  const parsed = parseHotSearchSchema(schema);
   return {
     rank: toCount(pickAny(src, ['rank', 'index', 'position'])),
     title,
@@ -1220,7 +1269,12 @@ export function normalizeHotSearchItem(raw: unknown): HotSearchItem | null {
     isOfficial: toBool(pickAny(src, ['isOfficial', 'is_official', 'official'])),
     isHot: toBool(pickAny(src, ['isHot', 'is_hot', 'hot'])),
     label: pickText(src, ['label', 'labelText', 'label_text', 'labelName', 'tag']),
-    schema: pickText(src, ['schema', 'url', 'jumpUrl', 'jump_url']),
+    schema,
+    query: pickText(src, ['query', 'directQueryWord']) || parsed.query || title,
+    tabType: toCount(pickAny(src, ['tabType', 'tab_type'])) || parsed.tabType || 4,
+    searchSource: pickText(src, ['searchSource', 'search_source']) || parsed.searchSource || 'rank_list',
+    source: toCount(pickAny(src, ['source'])) || parsed.source || 59,
+    topicId: pickText(src, ['topicId', 'topic_id']),
   };
 }
 
@@ -1275,6 +1329,7 @@ export function normalizeCommunitySearch(raw: unknown, fallbackQuery = ''): Comm
   const nextOffsetRaw = pickAny(src, ['nextOffset', 'next_offset', 'offset']);
   const nextOffset = nextOffsetRaw !== undefined ? toCount(nextOffsetRaw) : 0;
   const total = toCount(pickAny(src, ['total', 'totalCount', 'total_count']));
+  const tabTypeRaw = pickAny(src, ['tabType', 'tab_type']);
   return {
     query,
     items,
@@ -1282,6 +1337,9 @@ export function normalizeCommunitySearch(raw: unknown, fallbackQuery = ''): Comm
     nextOffset,
     total: total > 0 ? total : items.length,
     message: pickText(src, ['message', 'msg', 'error', 'errorMessage', 'error_message']),
+    source: pickText(src, ['source']) || undefined,
+    searchSource: pickText(src, ['searchSource', 'search_source']) || undefined,
+    tabType: tabTypeRaw !== undefined && tabTypeRaw !== '' ? toCount(tabTypeRaw) : undefined,
   };
 }
 
@@ -1363,6 +1421,10 @@ export interface CommunitySearchParams {
   query: string;
   offset?: number;
   limit?: number;
+  /** 社区热搜点入上下文（communityHotSearch 条目透传） */
+  source?: string | number;
+  searchSource?: string;
+  tabType?: string | number;
 }
 
 export function communityFeedParams(input: CommunityFeedParams = {}): Record<string, unknown> {
@@ -1405,6 +1467,15 @@ export function communitySearchParams(input: CommunitySearchParams): Record<stri
   }
   if (input.limit !== undefined && Number.isFinite(input.limit) && input.limit > 0) {
     params.limit = Math.floor(input.limit);
+  }
+  if (input.source !== undefined && input.source !== '') {
+    const n = Number(input.source);
+    params.source = Number.isFinite(n) && String(input.source).trim() !== '' ? n : input.source;
+  }
+  if (input.searchSource) params.searchSource = toText(input.searchSource).trim();
+  if (input.tabType !== undefined && input.tabType !== '') {
+    const n = Number(input.tabType);
+    params.tabType = Number.isFinite(n) && String(input.tabType).trim() !== '' ? n : input.tabType;
   }
   return params;
 }
@@ -1452,9 +1523,36 @@ export function communityCommentPath(input: {
 export const COMMUNITY_HOT_SEARCH_PATH = '/community/hot-search';
 export const COMMUNITY_SEARCH_PATH = '/community/search';
 
-export function communitySearchPath(query: string): string {
+export interface CommunitySearchPathOptions {
+  source?: string | number;
+  searchSource?: string;
+  tabType?: string | number;
+}
+
+export function communitySearchPath(query: string, options: CommunitySearchPathOptions = {}): string {
   const text = toText(query).trim();
-  return text ? `${COMMUNITY_SEARCH_PATH}?q=${encodeURIComponent(text)}` : COMMUNITY_SEARCH_PATH;
+  const parts: string[] = [];
+  if (text) parts.push(`q=${encodeURIComponent(text)}`);
+  if (options.searchSource) parts.push(`searchSource=${encodeURIComponent(String(options.searchSource))}`);
+  if (options.tabType !== undefined && options.tabType !== '') {
+    parts.push(`tabType=${encodeURIComponent(String(options.tabType))}`);
+  }
+  if (options.source !== undefined && options.source !== '') {
+    parts.push(`source=${encodeURIComponent(String(options.source))}`);
+  }
+  return parts.length > 0 ? `${COMMUNITY_SEARCH_PATH}?${parts.join('&')}` : COMMUNITY_SEARCH_PATH;
+}
+
+/** 社区热搜条目点击落点：带 query 与 tabType/searchSource/source 上下文进社区搜索（不走小说搜索） */
+export function hotSearchSearchPath(
+  item: Pick<HotSearchItem, 'title'> & Partial<Pick<HotSearchItem, 'query' | 'tabType' | 'searchSource' | 'source'>>,
+): string {
+  const query = toText(item.query).trim() || toText(item.title).trim();
+  return communitySearchPath(query, {
+    ...(item.searchSource ? { searchSource: item.searchSource } : {}),
+    ...(item.tabType ? { tabType: item.tabType } : {}),
+    ...(item.source !== undefined && item.source !== 0 ? { source: item.source } : {}),
+  });
 }
 
 /** 广场搜索提交词：手动输入优先；空输入时回退到当前展示的默认推荐词 */

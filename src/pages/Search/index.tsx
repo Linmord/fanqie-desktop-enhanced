@@ -1,38 +1,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FireOutlined } from '@ant-design/icons';
-import BookCard from '@/components/BookCard';
 import ErrorRetry from '@/components/ErrorRetry';
 import InlineLoading from '@/components/InlineLoading';
+import SearchResultCard from '@/components/SearchResultCard';
 import * as api from '@/services/api';
 import { humanizeError } from '@/utils/toast';
 import { mergeBookPage } from '@/utils/bookPaging';
 import { normalizeHotSearchWords } from '@/utils/searchHot';
+import {
+  SEARCH_TYPE_TABS,
+  filterResultsByTab,
+  groupSearchResults,
+  normalizeSearchCache,
+  normalizeSearchType,
+} from '@/utils/searchTypes';
 import {
   addSearchHistory,
   normalizeSearchQuery,
   readSearchHistory,
   writeSearchHistory,
 } from '@/utils/searchHistory';
-import type { Book } from '@/types';
+import type { Book, SearchTabType } from '@/types';
 
-// 从搜索结果点进书再退回来时，关键词和结果都还在（页面切走会卸载组件）
+// 从搜索结果点进书再退回来时，关键词、类型和结果都还在（页面切走会卸载组件）
 const SEARCH_CACHE_KEY = 'fanqie.search.v2';
 
-type SearchCache = { query: string; books: Book[]; page: number; hasMore: boolean };
+type SearchCache = { query: string; books: Book[]; page: number; hasMore: boolean; type: SearchTabType };
 
 function readCache(): SearchCache {
   try {
-    const raw = JSON.parse(sessionStorage.getItem(SEARCH_CACHE_KEY) || 'null');
-    if (!raw || !Array.isArray(raw.books)) {
-      return { query: '', books: [], page: 0, hasMore: false };
-    }
-    const books = raw.books as Book[];
-    const page = Number.isFinite(Number(raw.page)) ? Math.max(0, Number(raw.page)) : 0;
-    const hasMore = typeof raw.hasMore === 'boolean' ? raw.hasMore : books.length >= 20;
-    return { query: String(raw.query || ''), books, page, hasMore };
+    return normalizeSearchCache(JSON.parse(sessionStorage.getItem(SEARCH_CACHE_KEY) || 'null'));
   } catch {
-    return { query: '', books: [], page: 0, hasMore: false };
+    return { query: '', books: [], page: 0, hasMore: false, type: 'all' };
   }
 }
 
@@ -49,6 +49,7 @@ export default function Search() {
   const urlQ = searchParams.get('q') || '';
 
   const [query, setQuery] = useState('');
+  const [type, setType] = useState<SearchTabType>('all');
   const [books, setBooks] = useState<Book[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -65,10 +66,17 @@ export default function Search() {
   const historyRef = useRef<string[]>(history);
   const seqRef = useRef(0);
   const handledUrlRef = useRef('');
+  const typeRef = useRef<SearchTabType>('all');
 
   const applyBooks = useCallback((next: Book[]) => {
     booksRef.current = next;
     setBooks(next);
+  }, []);
+
+  const applyType = useCallback((next: SearchTabType) => {
+    const normalized = normalizeSearchType(next);
+    typeRef.current = normalized;
+    setType(normalized);
   }, []);
 
   const updateHistory = useCallback((next: string[]) => {
@@ -78,11 +86,13 @@ export default function Search() {
   }, []);
 
   const runSearch = useCallback(
-    async (raw: string) => {
+    async (raw: string, tabOverride?: SearchTabType) => {
       const q = normalizeSearchQuery(raw);
       if (!q) return;
+      const nextType = normalizeSearchType(tabOverride ?? typeRef.current);
       const seq = ++seqRef.current;
       setQuery(q);
+      applyType(nextType);
       setLoading(true);
       setSearched(true);
       setError('');
@@ -92,7 +102,7 @@ export default function Search() {
       setPage(0);
       setHasMore(false);
       try {
-        const res = await api.search(q, 0);
+        const res = await api.search(q, 0, nextType);
         if (seq !== seqRef.current) return;
         const incoming = Array.isArray(res?.books) ? res.books : [];
         const merged = mergeBookPage([], incoming, res);
@@ -100,7 +110,7 @@ export default function Search() {
         setPage(0);
         setHasMore(merged.hasMore);
         updateHistory(addSearchHistory(historyRef.current, q));
-        writeCache({ query: q, books: merged.books, page: 0, hasMore: merged.hasMore });
+        writeCache({ query: q, books: merged.books, page: 0, hasMore: merged.hasMore, type: nextType });
       } catch (e) {
         if (seq !== seqRef.current) return;
         setError(humanizeError(e, '搜索失败'));
@@ -108,7 +118,7 @@ export default function Search() {
         if (seq === seqRef.current) setLoading(false);
       }
     },
-    [applyBooks, updateHistory],
+    [applyBooks, applyType, updateHistory],
   );
 
   // 热搜词：复用社区热搜 RPC，仅 available && items 非空时展示；失败静默隐藏，不阻塞搜索
@@ -137,7 +147,7 @@ export default function Search() {
     const q = normalizeSearchQuery(urlQ);
     if (!q || handledUrlRef.current === q) return;
     handledUrlRef.current = q;
-    void runSearch(q);
+    void runSearch(q, 'all');
   }, [urlQ, runSearch]);
 
   // 没有 URL 关键词时，回到这一页先把上次的结果摆回来（兼容旧版只有 query/books 的缓存）
@@ -146,11 +156,12 @@ export default function Search() {
     const cached = readCache();
     if (!cached.query) return;
     setQuery(cached.query);
+    applyType(cached.type);
     applyBooks(cached.books);
     setPage(cached.page);
     setHasMore(cached.hasMore);
     setSearched(true);
-  }, [applyBooks, urlQ]);
+  }, [applyBooks, applyType, urlQ]);
 
   const doSearch = useCallback(() => {
     void runSearch(query);
@@ -164,6 +175,22 @@ export default function Search() {
     [runSearch],
   );
 
+  // 切换类型 Tab：已有关键词时用对应 type 重新搜索；还没搜索时只切 tab
+  const switchType = useCallback(
+    (next: SearchTabType) => {
+      const normalized = normalizeSearchType(next);
+      if (normalized === typeRef.current) return;
+      applyType(normalized);
+      const q = normalizeSearchQuery(query);
+      if (q) {
+        void runSearch(q, normalized);
+      } else {
+        writeCache({ query: '', books: [], page: 0, hasMore: false, type: normalized });
+      }
+    },
+    [applyType, query, runSearch],
+  );
+
   const loadMore = useCallback(async () => {
     const q = normalizeSearchQuery(query);
     if (!q || loading || loadingMore || !hasMore) return;
@@ -172,14 +199,14 @@ export default function Search() {
     setLoadingMore(true);
     setMoreError('');
     try {
-      const res = await api.search(q, nextPage);
+      const res = await api.search(q, nextPage, typeRef.current);
       if (seq !== seqRef.current) return;
       const incoming = Array.isArray(res?.books) ? res.books : [];
       const merged = mergeBookPage(booksRef.current, incoming, res);
       applyBooks(merged.books);
       setPage(nextPage);
       setHasMore(merged.hasMore);
-      writeCache({ query: q, books: merged.books, page: nextPage, hasMore: merged.hasMore });
+      writeCache({ query: q, books: merged.books, page: nextPage, hasMore: merged.hasMore, type: typeRef.current });
     } catch (e) {
       if (seq !== seqRef.current) return;
       setMoreError(humanizeError(e, '加载更多失败'));
@@ -188,25 +215,33 @@ export default function Search() {
     }
   }, [query, loading, loadingMore, hasMore, page, applyBooks]);
 
-  // 按类型分组：短剧 / 听书 / 漫画 / 书籍
-  const groups = useMemo(() => {
-    const drama: Book[] = [];
-    const audio: Book[] = [];
-    const comic: Book[] = [];
-    const plain: Book[] = [];
-    for (const b of books) {
-      if (b.drama) drama.push(b);
-      else if (b.audio) audio.push(b);
-      else if (b.comic) comic.push(b);
-      else plain.push(b);
-    }
-    return [
-      { key: 'drama', label: '短剧', items: drama },
-      { key: 'audio', label: '听书', items: audio },
-      { key: 'comic', label: '漫画', items: comic },
-      { key: 'book', label: '书籍', items: plain },
-    ].filter((g) => g.items.length > 0);
-  }, [books]);
+  const groups = useMemo(() => groupSearchResults(books), [books]);
+  const tabBooks = useMemo(() => {
+    if (type === 'all') return books;
+    const filtered = filterResultsByTab(books, type);
+    return filtered.length > 0 ? filtered : books;
+  }, [books, type]);
+
+  const typeTabs = (
+    <div className="category-tabs search-type-tabs" role="tablist" aria-label="搜索类型">
+      {SEARCH_TYPE_TABS.map((tab) => {
+        const active = type === tab.key;
+        return (
+          <button
+            key={tab.key}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            className={`category-tab${active ? ' active' : ''}`}
+            data-search-type={tab.key}
+            onClick={() => switchType(tab.key)}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div className="discover-page search-page">
@@ -214,7 +249,7 @@ export default function Search() {
 
       <div className="search-bar">
         <input
-          placeholder="输入书名或作者..."
+          placeholder="输入书名、短剧、漫画或听书关键词..."
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && doSearch()}
@@ -224,24 +259,40 @@ export default function Search() {
         </button>
       </div>
 
+      {typeTabs}
+
       {loading ? (
         <div className="loading">
           <InlineLoading text="正在搜索…" />
         </div>
       ) : error ? (
         <ErrorRetry message={error} onRetry={() => void runSearch(query)} />
-      ) : groups.length > 0 ? (
+      ) : books.length > 0 ? (
         <>
-          {groups.map((g) => (
-            <section key={g.key} className="search-group">
-              <h2 className="search-group-title">{g.label}</h2>
-              <div className="book-grid">
-                {g.items.map((book) => (
-                  <BookCard key={book.id} book={book} />
+          {type === 'all' ? (
+            groups.map((g) => (
+              <section key={g.key} className="search-group" data-group={g.key}>
+                <h2 className="search-group-title">{g.label}</h2>
+                <div className="book-grid search-result-grid">
+                  {g.items.map((book) => (
+                    <SearchResultCard key={`${g.key}-${book.id}`} book={book} />
+                  ))}
+                </div>
+              </section>
+            ))
+          ) : (
+            <section className="search-group" data-group={type}>
+              <h2 className="search-group-title">
+                {SEARCH_TYPE_TABS.find((tab) => tab.key === type)?.label || '结果'}
+                <span className="search-group-count">{tabBooks.length}</span>
+              </h2>
+              <div className="book-grid search-result-grid">
+                {tabBooks.map((book) => (
+                  <SearchResultCard key={`${type}-${book.id}`} book={book} />
                 ))}
               </div>
             </section>
-          ))}
+          )}
           <div className="discover-footer">
             {moreError && <ErrorRetry compact message={moreError} onRetry={() => void loadMore()} />}
             {hasMore ? (
@@ -260,7 +311,8 @@ export default function Search() {
         </>
       ) : searched ? (
         <div className="empty-state">
-          <p>未找到相关书籍</p>
+          <p>未找到相关内容</p>
+          <p className="empty-sub">换个关键词或切换类型试试</p>
         </div>
       ) : (
         <>
@@ -326,7 +378,7 @@ export default function Search() {
 
           {!hotLoading && hotWords.length === 0 && history.length === 0 && (
             <div className="empty-state">
-              <p>搜索你想看的小说</p>
+              <p>搜索你想看的小说、短剧、漫画或听书</p>
             </div>
           )}
         </>

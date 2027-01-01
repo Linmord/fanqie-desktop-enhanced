@@ -22,6 +22,9 @@ export function plazaItemToCommunityCard(item: FeedItem): CommunityCard {
   }));
   const collectCount = 'collectCount' in item && typeof item.collectCount === 'number' ? item.collectCount : 0;
   const forumTitle = 'forumTitle' in item && typeof item.forumTitle === 'string' ? item.forumTitle : '';
+  const authorId = ('authorId' in item && typeof item.authorId === 'string' && item.authorId)
+    || ('userId' in item && typeof item.userId === 'string' && item.userId)
+    || '';
   return {
     type,
     id: item.id || '',
@@ -30,6 +33,8 @@ export function plazaItemToCommunityCard(item: FeedItem): CommunityCard {
     text: item.text || '',
     authorName: item.authorName || '',
     authorAvatar: item.authorAvatar || '',
+    authorId,
+    userId: authorId,
     cover: item.cover || '',
     images: Array.isArray(item.images) ? item.images : [],
     replyCount: item.replyCount || 0,

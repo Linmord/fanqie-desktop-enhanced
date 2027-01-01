@@ -452,9 +452,15 @@ test('圈子前端源码冒烟：路由、入口、详情圈子卡片、排序�
   assert.match(app, /path="\/circles"/);
   assert.match(app, /path="\/circle\/:forumId"/);
 
-  assert.match(layout, /to: '\/circles'[\s\S]*?label: '圈子'/);
-  assert.match(bookshelf, /shelf-circles-entry/);
-  assert.match(bookshelf, /nav\('\/circles'\)/);
+  // 侧栏不再单列圈子入口；圈子合并进书架页「圈子」Tab
+  assert.ok(!layout.includes("to: '/circles'"), '侧栏不再单列 /circles 圈子入口');
+  assert.match(bookshelf, /CirclesTab/);
+  assert.match(bookshelf, /onClick=\{\(\) => setTab\('circle'\)\}/);
+  const circlesTab = read('src/pages/Bookshelf/CirclesTab.tsx');
+  assert.match(circlesTab, /api\.circleSync\(/);
+  assert.match(circlesTab, /暂未加入圈子/);
+  assert.match(circlesTab, /shelf-circles-more/);
+  assert.match(circlesTab, /circlePath\(circle\.id\)/);
 
   assert.match(postDetail, /forumStatsText\(post\)/);
   assert.match(postDetail, /circlePath\(post\.forumId\)/);

@@ -134,7 +134,11 @@ const fallback: NativeAPI = {
 // 后端只有 Go 写的 fanqie-server 一个；没有 WebSocket 的环境（如静态预览）退回空实现
 const api = typeof WebSocket === 'undefined' ? fallback : ws;
 
-export const search = api.search.bind(api);
+export const search = (
+  query: string,
+  page = 0,
+  type: import('@/types').SearchTabType = 'all',
+): Promise<import('@/types').SearchResult> => api.search(query, page, type);
 export const bookDetail = api.bookDetail.bind(api);
 export const chapters = api.chapters.bind(api);
 export const chapterContent = api.chapterContent.bind(api);
@@ -207,6 +211,44 @@ export const bookReviews = (
   count = 20,
 ): Promise<import('@/types').BookReviewsResult> =>
   api.bookReviews?.(bookId, sort, cursor, count) ?? Promise.reject(new Error('当前服务端不支持书评'));
+export const canBookReviewLike = typeof api.bookReviewLike === 'function';
+export const bookReviewLike = (
+  bookId: string,
+  reviewId: string,
+  liked: boolean,
+): Promise<import('@/types').BookReviewLikeResult> =>
+  api.bookReviewLike?.(bookId, reviewId, liked) ?? Promise.reject(new Error('当前服务端不支持书评点赞'));
+export const bookReviewReplies = (
+  reviewId: string,
+  cursor = '',
+  count = 20,
+  bookId = '',
+): Promise<import('@/types').BookReviewRepliesResult> =>
+  api.bookReviewReplies?.(reviewId, cursor, count, bookId) ??
+  Promise.reject(new Error('当前服务端不支持书评回复'));
+export const canUserProfile = typeof api.userProfile === 'function';
+export const userProfile = (userId = ''): Promise<import('@/types').UserProfile> =>
+  api.userProfile?.(userId) ?? Promise.reject(new Error('当前服务端不支持用户主页'));
+export const userBookshelf = (
+  userId = '',
+  cursor = '',
+  count = 20,
+  tabName = '',
+): Promise<import('@/types').UserBookshelfResult> =>
+  api.userBookshelf?.(userId, cursor, count, tabName) ??
+  Promise.reject(new Error('当前服务端不支持用户书架'));
+export const userReviews = (
+  userId = '',
+  cursor = '',
+  count = 20,
+): Promise<import('@/types').UserReviewsResult> =>
+  api.userReviews?.(userId, cursor, count) ?? Promise.reject(new Error('当前服务端不支持用户点评'));
+export const canCircleSync = typeof api.circleSync === 'function';
+export const circleSync = (
+  cursor = '',
+  count = 20,
+): Promise<import('@/types').CircleSyncResult> =>
+  api.circleSync?.(cursor, count) ?? Promise.reject(new Error('当前服务端不支持圈子同步'));
 export const ranking = api.ranking.bind(api);
 export const recommend = api.recommend.bind(api);
 export const rankBoards = api.rankBoards.bind(api);

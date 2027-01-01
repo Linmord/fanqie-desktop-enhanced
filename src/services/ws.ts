@@ -14,7 +14,10 @@ import type { AppPaths, CacheResource, CacheStat, DeviceInfo, DeviceRegistration
   BookReviewSort,
   BookReviewSummary,
   BookReviewsResult,
+  BookReviewLikeResult,
+  BookReviewRepliesResult,
   BookshelfItem,
+  CircleSyncResult,
   Chapter,
   ChapterContent,
   CommentPage,
@@ -35,6 +38,9 @@ import type { AppPaths, CacheResource, CacheStat, DeviceInfo, DeviceRegistration
   ReplyPage,
   SearchResult,
   ShelfGroups,
+  UserBookshelfResult,
+  UserProfile,
+  UserReviewsResult,
 } from '@/types';
 import type { AudioCacheClearResult, AudioCacheStats } from '@/services/audioLocal';
 import { toggleNativeFullscreenViaBridge, type NativeFullscreenBridge } from './fullscreenFlow.ts';
@@ -278,11 +284,40 @@ export async function call<T>(method: string, params: Record<string, unknown> = 
 // ---- NativeAPI ----
 
 export const ws: NativeAPI = {
-  search: (query, page) => call<SearchResult>('search', { query, page }),
+  search: (query, page, type) => {
+    const t = String(type || 'all');
+    return call<SearchResult>('search', t && t !== 'all' ? { query, page, type: t } : { query, page });
+  },
   bookDetail: (bookId) => call<Book | null>('bookDetail', { bookId }),
   bookReviewSummary: (bookId) => call<BookReviewSummary>('bookReviewSummary', { bookId }),
   bookReviews: (bookId, sort: BookReviewSort = 'all', cursor = '', count = 20) =>
     call<BookReviewsResult>('bookReviews', { bookId, sort, cursor, count }),
+  bookReviewLike: (bookId, reviewId, liked) =>
+    call<BookReviewLikeResult>('bookReviewLike', { bookId, reviewId, liked }),
+  bookReviewReplies: (reviewId, cursor = '', count = 20, bookId = '') =>
+    call<BookReviewRepliesResult>('bookReviewReplies', {
+      reviewId,
+      cursor,
+      count,
+      ...(bookId ? { bookId } : {}),
+    }),
+  userProfile: (userId = '') =>
+    call<UserProfile>('userProfile', userId ? { userId } : {}),
+  userBookshelf: (userId = '', cursor = '', count = 20, tabName = '') =>
+    call<UserBookshelfResult>('userBookshelf', {
+      ...(userId ? { userId } : {}),
+      cursor,
+      count,
+      ...(tabName ? { tabName } : {}),
+    }),
+  userReviews: (userId = '', cursor = '', count = 20) =>
+    call<UserReviewsResult>('userReviews', {
+      ...(userId ? { userId } : {}),
+      cursor,
+      count,
+    }),
+  circleSync: (cursor = '', count = 20) =>
+    call<CircleSyncResult>('circleSync', { cursor, count }),
   chapters: (bookId) => call<Chapter[]>('chapters', { bookId }),
   chapterContent: (itemId, force, comicQuality) =>
     call<ChapterContent>('chapterContent', {

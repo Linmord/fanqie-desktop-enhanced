@@ -15,10 +15,11 @@ import * as api from './services/api';
 const Home = lazy(() => import('./pages/Home'));
 const Search = lazy(() => import('./pages/Search'));
 const Categories = lazy(() => import('./pages/Categories'));
-const Me = lazy(() => import('./pages/Me'));
+const UserProfile = lazy(() => import('./pages/UserProfile'));
 const Bookshelf = lazy(() => import('./pages/Bookshelf'));
 const BookDetail = lazy(() => import('./pages/BookDetail'));
 const BookReviews = lazy(() => import('./pages/BookReviews'));
+const BookReviewDetail = lazy(() => import('./pages/BookReviewDetail'));
 const Reader = lazy(() => import('./pages/Reader'));
 const Drama = lazy(() => import('./pages/Drama'));
 const AudioNarrationPage = lazy(() => import('./pages/AudioNarration'));
@@ -125,12 +126,16 @@ export default function App() {
           {/* 独立听书页已并入「发现」的听书榜；老链接跳到发现页对应锚点 */}
           <Route path="/audio" element={<Navigate to="/#audio" replace />} />
           <Route path="/search" element={<Page><Search /></Page>} />
-          <Route path="/me" element={<Page><Me /></Page>} />
+          {/* 旧「我的」聚合页已替换为 APP 风格用户主页；/me 重定向到本人主页 /user */}
+          <Route path="/me" element={<Navigate to="/user" replace />} />
+          <Route path="/user" element={<Page><UserProfile /></Page>} />
+          <Route path="/user/:userId" element={<Page><UserProfile /></Page>} />
           <Route path="/bookshelf" element={<Page><Bookshelf /></Page>} />
           {/* 历史已并入书架页，老链接与书签重定向过去 */}
           <Route path="/history" element={<Navigate to="/bookshelf?tab=history" replace />} />
           <Route path="/book/:id" element={<Page><BookDetail /></Page>} />
           <Route path="/book/:id/reviews" element={<Page><BookReviews /></Page>} />
+          <Route path="/book/:bookId/review/:reviewId" element={<Page><BookReviewDetail /></Page>} />
           <Route path="/settings" element={<Page><Settings /></Page>} />
           <Route path="/downloads" element={<Page><Downloads /></Page>} />
           {/* 消息中心（只读浏览） */}

@@ -45,7 +45,15 @@ export interface Book {
   scoreCount?: number;
   /** 竖屏短剧 */
   vertical?: boolean;
+  /** 搜索结果的真实类型（all 搜索时后端每条附带） */
+  type?: SearchBookType;
 }
+
+/** 搜索类型（与 Go RPC search 的 type 入参一致） */
+export type SearchBookType = 'novel' | 'drama' | 'comic' | 'audio';
+
+/** 搜索页 tab 类型 */
+export type SearchTabType = 'all' | SearchBookType;
 
 /** 章节信息 */
 export interface Chapter {
@@ -62,6 +70,9 @@ export interface SearchResult {
   books: Book[];
   total: number;
   hasMore: boolean;
+  page?: number;
+  type?: string;
+  source?: string;
 }
 
 /** 榜单目录项（列表页 tab 用，不含书） */
@@ -753,7 +764,10 @@ export interface AccountInfo {
 /** 书评作者（字段缺失时前端显示匿名/占位） */
 export interface BookReviewUser {
   name?: string;
+  nickname?: string;
   avatar?: string;
+  userId?: string;
+  id?: string;
 }
 
 /** 书评（只读） */
@@ -775,6 +789,16 @@ export interface BookReview {
   replyCount?: number;
   /** 评分星数（1-5） */
   stars?: number;
+  /** 作者 userId（顶层，Go r2 新增） */
+  userId?: string;
+  serviceId?: number;
+  /** 书评所属书籍 id */
+  bookId?: string;
+  /** 用户打分 */
+  rating?: number;
+  bookTitle?: string;
+  bookAuthor?: string;
+  bookCover?: string;
 }
 
 /** 书籍评分摘要；分布不可用时 distAvailable 为 false 或 dist 为空 */
@@ -795,4 +819,129 @@ export interface BookReviewsResult {
   cursor?: string;
   hasMore?: boolean;
   total?: number;
+}
+
+/** 书评点赞/取消点赞结果 */
+export interface BookReviewLikeResult {
+  liked: boolean;
+  likedCount: number;
+  status?: string;
+  bookId?: string;
+  reviewId?: string;
+}
+
+/** 书评回复 */
+export interface BookReviewReply {
+  id: string;
+  user?: BookReviewUser;
+  userId?: string;
+  content: string;
+  images?: string[];
+  timestamp?: number;
+  liked?: boolean;
+  likedCount?: number;
+  replyCount?: number;
+  replyTo?: { userId?: string; nickname?: string };
+  replyToCommentId?: string;
+  replyToReplyId?: string;
+}
+
+/** 书评回复分页结果 */
+export interface BookReviewRepliesResult {
+  items: BookReviewReply[];
+  cursor?: string;
+  hasMore?: boolean;
+  total?: number;
+}
+
+/** 用户主页资料（Go userProfile） */
+export interface UserProfile {
+  userId: string;
+  isSelf: boolean;
+  nickname: string;
+  avatar: string;
+  signature?: string;
+  gender?: number;
+  isAuthor?: boolean;
+  isVip?: boolean;
+  isOfficialCert?: boolean;
+  hasMedal?: boolean;
+  readBookCount?: number;
+  readDuration?: number;
+  readDurationText?: string;
+  followingCount?: number;
+  followerCount?: number;
+  likedCount?: number;
+  ugcReadCount?: number;
+  ugcSaviorCount?: number;
+  relationType?: number;
+  canFollow?: boolean;
+  userType?: number;
+  authorDesc?: string;
+}
+
+/** 用户书架筛选分类 */
+export interface UserBookshelfFilter {
+  name: string;
+  count: number;
+}
+
+/** 用户书架条目 */
+export interface UserBookshelfItem {
+  bookId?: string;
+  id?: string;
+  title?: string;
+  author?: string;
+  cover?: string;
+  abstract?: string;
+  category?: string;
+  status?: string;
+  wordCount?: number;
+  readCount?: number;
+  score?: number;
+  type?: SearchBookType;
+  relativeType?: number;
+}
+
+/** 用户书架分页结果 */
+export interface UserBookshelfResult {
+  items: UserBookshelfItem[];
+  filters: UserBookshelfFilter[];
+  total: number;
+  cursor: string;
+  hasMore: boolean;
+  userId?: string;
+  isSelf?: boolean;
+  selected?: string;
+  reason?: string;
+}
+
+/** 用户点评分页结果（item 复用 BookReview 结构 + 书籍信息） */
+export interface UserReviewsResult {
+  items: BookReview[];
+  cursor?: string;
+  hasMore?: boolean;
+  total?: number;
+}
+
+/** 已同步/已订阅圈子条目 */
+export interface SyncedCircle {
+  id: string;
+  name: string;
+  avatar: string;
+  description?: string;
+  memberCount?: number;
+  postCount?: number;
+  discussionCount?: number;
+  viewCount?: number;
+  updatedAt?: number;
+  schema?: string;
+}
+
+/** circleSync 分页结果 */
+export interface CircleSyncResult {
+  items: SyncedCircle[];
+  cursor: string;
+  hasMore: boolean;
+  total: number;
 }

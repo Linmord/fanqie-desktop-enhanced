@@ -95,8 +95,15 @@ export default function CommunityHotSearch() {
                   <button
                     type="button"
                     className="cm-hotsearch-row"
-                    onClick={() => nav(communitySearchPath(item.title), { state: { fromCommunity: true } })}
-                    aria-label={`搜索 ${item.title}`}
+                    onClick={() => nav(
+                      communitySearchPath(item.query || item.title, {
+                        ...(item.searchSource ? { searchSource: item.searchSource } : {}),
+                        ...(item.tabType ? { tabType: item.tabType } : {}),
+                        ...(item.source ? { source: item.source } : {}),
+                      }),
+                      { state: { fromCommunity: true } },
+                    )}
+                    aria-label={`在社区搜索 ${item.query || item.title}`}
                   >
                     <span className={`cm-hot-rank${displayRank <= 3 ? ' top' : ''}`}>
                       {displayRank}

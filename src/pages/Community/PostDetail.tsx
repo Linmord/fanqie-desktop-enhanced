@@ -362,9 +362,30 @@ export default function CommunityPostDetail() {
         <>
           <article className="pl-detail-card cm-post-card">
             <header className="pl-detail-head">
-              <NameAvatar name={post.authorName} src={post.authorAvatar} size={40} />
+              {post.userId || post.authorId ? (
+                <button
+                  type="button"
+                  className="cm-author-btn"
+                  onClick={() => nav(`/user/${encodeURIComponent(post.userId || post.authorId)}`)}
+                  aria-label={`查看 ${post.authorName || '作者'} 的主页`}
+                >
+                  <NameAvatar name={post.authorName} src={post.authorAvatar} size={40} />
+                </button>
+              ) : (
+                <NameAvatar name={post.authorName} src={post.authorAvatar} size={40} />
+              )}
               <div className="pl-detail-author">
-                <strong>{post.authorName || '社区用户'}</strong>
+                {post.userId || post.authorId ? (
+                  <button
+                    type="button"
+                    className="cm-author-btn cm-author-name-btn"
+                    onClick={() => nav(`/user/${encodeURIComponent(post.userId || post.authorId)}`)}
+                  >
+                    <strong>{post.authorName || '社区用户'}</strong>
+                  </button>
+                ) : (
+                  <strong>{post.authorName || '社区用户'}</strong>
+                )}
                 {post.time > 0 && (
                   <time className="cm-post-time">{formatRelativeTime(post.time)}</time>
                 )}

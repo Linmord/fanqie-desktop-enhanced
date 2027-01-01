@@ -6,6 +6,7 @@ import ErrorRetry from '@/components/ErrorRetry';
 import InlineLoading from '@/components/InlineLoading';
 import SubpageHeader from '@/components/SubpageHeader';
 import {
+  communityCommentPath,
   communityForumPath,
   communityPostPath,
   communitySearchEmptyText,
@@ -28,9 +29,17 @@ export default function CommunitySearch() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawQuery = (searchParams.get('q') || '').trim();
+  const sourceParam = (searchParams.get('source') || '').trim();
+  const searchSourceParam = (searchParams.get('searchSource') || '').trim();
+  const tabTypeParam = (searchParams.get('tabType') || '').trim();
   const fromCommunity = Boolean(
     (location.state as { fromCommunity?: boolean } | null)?.fromCommunity,
   );
+  const searchContext = {
+    ...(sourceParam ? { source: sourceParam } : {}),
+    ...(searchSourceParam ? { searchSource: searchSourceParam } : {}),
+    ...(tabTypeParam ? { tabType: tabTypeParam } : {}),
+  };
 
   const [keyword, setKeyword] = useState(rawQuery);
   const [result, setResult] = useState<CommunitySearchResult | null>(null);
@@ -61,7 +70,7 @@ export default function CommunitySearch() {
     }
     setLoading(true);
     let alive = true;
-    void searchCommunity({ query: rawQuery, offset: 0, limit: PAGE_SIZE })
+    void searchCommunity({ query: rawQuery, offset: 0, limit: PAGE_SIZE, ...searchContext })
       .then((res) => {
         if (!alive || seqRef.current !== seq) return;
         setResult(res);
@@ -77,7 +86,8 @@ export default function CommunitySearch() {
     return () => {
       alive = false;
     };
-  }, [rawQuery, tick]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawQuery, tick, sourceParam, searchSourceParam, tabTypeParam]);
 
   const goBack = () => {
     if (fromCommunity) nav(-1);
@@ -108,7 +118,7 @@ export default function CommunitySearch() {
     setMoreLoading(true);
     setMoreError('');
     try {
-      const res = await searchCommunity({ query: rawQuery, offset: requestedOffset, limit: PAGE_SIZE });
+      const res = await searchCommunity({ query: rawQuery, offset: requestedOffset, limit: PAGE_SIZE, ...searchContext });
       if (seqRef.current !== seq) return;
       const prevItems = current.items;
       const seen = new Set(prevItems.map(cardKey));
@@ -127,6 +137,9 @@ export default function CommunitySearch() {
         nextOffset: cursorAdvanced ? res.nextOffset : current.nextOffset,
         total: Math.max(res.total, mergedItems.length),
         message: res.message || current.message,
+        source: res.source || current.source,
+        searchSource: res.searchSource || current.searchSource,
+        tabType: res.tabType ?? current.tabType,
       });
     } catch (err) {
       if (seqRef.current === seq) {
@@ -141,6 +154,17 @@ export default function CommunitySearch() {
   };
 
   const openCard = (item: CommunityCard) => {
+    if (item.kind === 'comment') {
+      if (item.id) {
+        nav(communityCommentPath({
+          id: item.id,
+          groupId: item.groupId,
+          bookId: item.bookId,
+          serviceId: item.serviceId,
+        }), { state: { fromCommunity: true } });
+      }
+      return;
+    }
     if (item.type === 'post') {
       if (item.id) nav(communityPostPath(item.id), { state: { fromCommunity: true } });
       return;
@@ -211,7 +235,9 @@ export default function CommunitySearch() {
       ) : result ? (
         <>
           <div className="cm-search-summary">
-            <h1 className="cm-search-query">搜索「{rawQuery}」</h1>
+            <h1 className="cm-search-query">
+              {result.source === 'community' ? '社区热搜 · ' : ''}搜索「{rawQuery}」
+            </h1>
             {itemCount > 0 && (
               <span className="cm-search-count">已展示 {itemCount} 条</span>
             )}

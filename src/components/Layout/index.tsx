@@ -6,7 +6,6 @@ import {
   SearchOutlined,
   BookOutlined,
   MessageOutlined,
-  UsergroupAddOutlined,
   FireOutlined,
   UserOutlined,
   DesktopOutlined,
@@ -61,10 +60,10 @@ const navItems = [
   { to: '/search', icon: <SearchOutlined />, label: '搜索' },
   // 历史并进了书架页的选项卡，导航里不再单独占一项
   { to: '/bookshelf', icon: <BookOutlined />, label: '书架' },
-  { to: '/circles', icon: <UsergroupAddOutlined />, label: '圈子' },
+  // 圈子入口已合并进书架页的「圈子」Tab，侧栏不再单列
   { to: '/messages', icon: <MessageOutlined />, label: '消息' },
   { to: '/community', icon: <FireOutlined />, label: '社区广场' },
-  { to: '/me', icon: <UserOutlined />, label: '我的' },
+  { to: '/user', icon: <UserOutlined />, label: '我的' },
 ];
 
 const tabKindLabel: Record<SidebarTabKind, string> = {

@@ -2,7 +2,7 @@
 
 /** 后端能力，由 fanqie-server 的 WebSocket 实现（src/services/ws.ts） */
 interface NativeAPI {
-  search(query: string, page?: number): Promise<import('./types').SearchResult>;
+  search(query: string, page?: number, type?: import('./types').SearchTabType | string): Promise<import('./types').SearchResult>;
   bookDetail(bookId: string): Promise<import('./types').Book | null>;
   /** 书籍评分摘要（Go 阶段3 新增；旧服务端没有时前端优雅降级） */
   bookReviewSummary?(bookId: string): Promise<import('./types').BookReviewSummary>;
@@ -13,6 +13,32 @@ interface NativeAPI {
     cursor?: string,
     count?: number,
   ): Promise<import('./types').BookReviewsResult>;
+  /** 书评点赞/取消点赞（写接口） */
+  bookReviewLike?(bookId: string, reviewId: string, liked: boolean): Promise<import('./types').BookReviewLikeResult>;
+  /** 书评回复列表（分页） */
+  bookReviewReplies?(
+    reviewId: string,
+    cursor?: string,
+    count?: number,
+    bookId?: string,
+  ): Promise<import('./types').BookReviewRepliesResult>;
+  /** 用户主页资料（userId 空表示本人） */
+  userProfile?(userId?: string): Promise<import('./types').UserProfile>;
+  /** 用户书架（分页 + 分类 filters） */
+  userBookshelf?(
+    userId?: string,
+    cursor?: string,
+    count?: number,
+    tabName?: string,
+  ): Promise<import('./types').UserBookshelfResult>;
+  /** 用户点评列表 */
+  userReviews?(
+    userId?: string,
+    cursor?: string,
+    count?: number,
+  ): Promise<import('./types').UserReviewsResult>;
+  /** 当前账号已同步/已订阅的圈子 */
+  circleSync?(cursor?: string, count?: number): Promise<import('./types').CircleSyncResult>;
   chapters(bookId: string): Promise<import('./types').Chapter[]>;
   chapterContent(itemId: string, force?: boolean, comicQuality?: import('./types').ComicQuality): Promise<import('./types').ChapterContent>;
   commentStats(itemId: string): Promise<Record<string, number>>;

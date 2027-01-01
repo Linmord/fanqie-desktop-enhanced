@@ -28,9 +28,10 @@ import { imageSrc } from '@/utils/image';
 import type { Book, BookshelfItem, OfflineItem } from '@/types';
 import GroupBar, { UNGROUPED, UPDATED, useNamePrompt } from './GroupBar';
 import KindBar from './KindBar';
+import CirclesTab from './CirclesTab';
 import { bookKind, countKinds, offlineKind, parseKind } from './kinds';
 
-type Tab = 'shelf' | 'history' | 'offline';
+type Tab = 'shelf' | 'history' | 'offline' | 'circle';
 
 // 估算一次全量同步的耗时，用来推动进度条
 const ESTIMATED_SYNC_MS = 3500;
@@ -92,7 +93,13 @@ export default function Bookshelf() {
   const [params, setParams] = useSearchParams();
   // 选项卡放在 URL 里，刷新和分享都能停在同一个位置
   const rawTab = params.get('tab');
-  const tab: Tab = rawTab === 'history' ? 'history' : rawTab === 'offline' ? 'offline' : 'shelf';
+  const tab: Tab = rawTab === 'history'
+    ? 'history'
+    : rawTab === 'offline'
+      ? 'offline'
+      : rawTab === 'circle'
+        ? 'circle'
+        : 'shelf';
 
   const [hist, setHist] = useState<BookshelfItem[]>([]);
   const [histLoading, setHistLoading] = useState(false);
@@ -141,6 +148,7 @@ export default function Bookshelf() {
   useEffect(() => {
     if (tab === 'history' || tab === 'offline') setLocalAudio(readLocalAudioHistory());
     if (tab === 'history') setLocalDrama(readLocalDramaHistory());
+    // 圈子 tab 的加载由 CirclesTab 自行负责（只调 circleSync）
     if (tab !== 'offline') {
       setOfflineSelectMode(false);
       setOfflineSelected(new Set());
@@ -698,14 +706,6 @@ export default function Bookshelf() {
       <div className="shelf-header-actions">
         <button
           type="button"
-          className="shelf-circles-entry"
-          onClick={() => nav('/circles')}
-        >
-          <UsergroupAddOutlined />
-          <span>圈子</span>
-        </button>
-        <button
-          type="button"
           className="shelf-circles-entry shelf-community-entry"
           onClick={() => nav('/community')}
         >
@@ -797,6 +797,12 @@ export default function Bookshelf() {
       >
         离线{offlineTotal > 0 && <span className="tab-count">{offlineTotal}</span>}
       </button>
+      <button
+        className={`category-tab${tab === 'circle' ? ' active' : ''}`}
+        onClick={() => setTab('circle')}
+      >
+        <UsergroupAddOutlined /> 圈子
+      </button>
     </div>
   );
 
@@ -821,6 +827,17 @@ export default function Bookshelf() {
       )}
     </div>
   );
+
+  // ---------- 圈子 ----------
+  if (tab === 'circle') {
+    return (
+      <div>
+        {shelfHeader}
+        {tabs}
+        <CirclesTab />
+      </div>
+    );
+  }
 
   // ---------- 离线 ----------
   // 下到本地的书：正文已经在章节缓存里，断网也能打开
