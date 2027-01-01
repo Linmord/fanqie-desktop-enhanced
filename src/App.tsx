@@ -15,7 +15,6 @@ import * as api from './services/api';
 const Home = lazy(() => import('./pages/Home'));
 const Search = lazy(() => import('./pages/Search'));
 const Categories = lazy(() => import('./pages/Categories'));
-const AudioZone = lazy(() => import('./pages/AudioZone'));
 const Me = lazy(() => import('./pages/Me'));
 const Bookshelf = lazy(() => import('./pages/Bookshelf'));
 const BookDetail = lazy(() => import('./pages/BookDetail'));
@@ -29,7 +28,6 @@ const Messages = lazy(() => import('./pages/Messages'));
 const Notifications = lazy(() => import('./pages/Messages/Notifications'));
 const Groups = lazy(() => import('./pages/Messages/Groups'));
 const GroupChat = lazy(() => import('./pages/Messages/GroupChat'));
-const Plaza = lazy(() => import('./pages/Plaza'));
 const PostDetail = lazy(() => import('./pages/Plaza/PostDetail'));
 const Community = lazy(() => import('./pages/Community'));
 const CommunityPostDetail = lazy(() => import('./pages/Community/PostDetail'));
@@ -124,7 +122,8 @@ export default function App() {
         <Route element={<Layout />}>
           <Route index element={<Page><Home /></Page>} />
           <Route path="/categories" element={<Page><Categories /></Page>} />
-          <Route path="/audio" element={<Page><AudioZone /></Page>} />
+          {/* 独立听书页已并入「发现」的听书榜；老链接跳到发现页对应锚点 */}
+          <Route path="/audio" element={<Navigate to="/#audio" replace />} />
           <Route path="/search" element={<Page><Search /></Page>} />
           <Route path="/me" element={<Page><Me /></Page>} />
           <Route path="/bookshelf" element={<Page><Bookshelf /></Page>} />
@@ -140,7 +139,8 @@ export default function App() {
           <Route path="/messages/groups" element={<Page><Groups /></Page>} />
           <Route path="/messages/groups/:conversationId" element={<Page><GroupChat /></Page>} />
           {/* 社区广场（只读浏览） */}
-          <Route path="/plaza" element={<Page><Plaza /></Page>} />
+          {/* 「广场」内容已融合进发现页；老链接跳到发现页的广场区块 */}
+          <Route path="/plaza" element={<Navigate to="/#plaza" replace />} />
           <Route path="/plaza/post/:postId" element={<Page><PostDetail /></Page>} />
           {/* 社区广场（APP 书架推荐入口，只读浏览） */}
           <Route path="/community" element={<Page><Community /></Page>} />

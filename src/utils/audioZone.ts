@@ -17,6 +17,25 @@ export function selectAudioBoards(boards: readonly RankBoardMeta[]): RankBoardMe
   return out;
 }
 
+/**
+ * 发现页的「听书榜」区块只取听书热度榜（audio_hot）这一个核心榜单，
+ * 不再把「书城听书推荐」单拉一栏凑数；后端未下发该榜时返回 null，由页面显示真实空态。
+ */
+export function selectHomeAudioBoard(boards: readonly RankBoardMeta[]): RankBoardMeta | null {
+  for (const b of boards) {
+    if (b && b.id === 'audio_hot') return b;
+  }
+  return null;
+}
+
+/**
+ * 发现页榜单 tab 过滤：听书榜（audio_hot）已在上方独立区块展示，不再重复出现在 tab 栏；
+ * random 仍是换一批的兜底通道，不作为 tab。
+ */
+export function isHomeRankTabBoard(id: string): boolean {
+  return !!id && id !== 'random' && id !== 'audio_hot';
+}
+
 /** 请求参数：听书推荐沿用首页的 24，听书榜固定 0（后端不支持换一批） */
 export function audioBoardRequest(id: string): number {
   return id === 'audio' ? 24 : 0;

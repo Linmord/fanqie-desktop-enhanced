@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import * as api from '@/services/api';
 import InlineLoading from '@/components/InlineLoading';
 import BookBadges from '@/components/BookBadges';
+import AudioRankSection from './AudioRankSection';
+import PlazaSection from './PlazaSection';
 import type { Book, RankBoardMeta } from '@/types';
 import { humanizeError } from '@/utils/toast';
 import { imageSrc } from '@/utils/image';
+import { isHomeRankTabBoard } from '@/utils/audioZone';
 
 // 每个榜的当前批次存在本地，刷新页面时原样恢复，不再重新请求
 const BOARD_CACHE_KEY = 'fanqie.board.v4.';
@@ -55,6 +58,7 @@ function RefreshIcon() {
 
 export default function Home() {
   const nav = useNavigate();
+  const { hash } = useLocation();
   const [boards, setBoards] = useState<RankBoardMeta[]>([]);
   const [active, setActive] = useState(() => {
     try { return localStorage.getItem(HOME_TAB_KEY) || 'recommend'; } catch { return 'recommend'; }
@@ -69,6 +73,9 @@ export default function Home() {
   const [loadingSet, setLoadingSet] = useState<Record<string, true>>({});
   // 本地缓存恢复完之前不请求，否则刷新页面会先闪一下旧数据再被新数据覆盖
   const [hydrated, setHydrated] = useState(false);
+  const [boardsError, setBoardsError] = useState('');
+  const [boardsRetryKey, setBoardsRetryKey] = useState(0);
+  const [boardRetryTick, setBoardRetryTick] = useState(0);
   const inflight = useRef<Set<string>>(new Set());
   const openSeqRef = useRef(0);
 
@@ -95,33 +102,63 @@ export default function Home() {
     try { localStorage.setItem(HOME_TAB_KEY, active); } catch { /* 存不了就退回默认榜 */ }
   }, [active]);
 
+  // 旧入口 /audio、/plaza 重定向到 /#audio、/#plaza：定位到对应区块
+  useEffect(() => {
+    if (hash !== '#audio' && hash !== '#plaza') return;
+    const id = hash.slice(1);
+    const scrollToAnchor = () => {
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    };
+    const raf = requestAnimationFrame(scrollToAnchor);
+    const timer = window.setTimeout(scrollToAnchor, 240);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [hash]);
+
   // 榜单目录 + 各榜上一次的批次，一次性从本地恢复
   useEffect(() => {
-    api.rankBoards().then((list) => {
-      if (list.length === 0) {
+    let alive = true;
+    setBoardsError('');
+    setHydrated(false);
+    api.rankBoards()
+      .then((list) => {
+        if (!alive) return;
+        if (!Array.isArray(list) || list.length === 0) {
+          setHydrated(true);
+          return;
+        }
+        const restoredRounds: Record<string, number> = {};
+        const restoredStore: Record<string, BoardData> = {};
+        list.forEach((b) => {
+          const c = readBoardCache(b.id);
+          if (!c) return;
+          restoredRounds[b.id] = c.round;
+          restoredStore[`${b.id}@${c.round}`] = { books: c.books, desc: c.desc || b.desc };
+        });
+        setBoards(list);
+        setRounds(restoredRounds);
+        setStore(restoredStore);
+        setActive((cur) => (list.some((b) => isHomeRankTabBoard(b.id) && b.id === cur) ? cur : 'recommend'));
         setHydrated(true);
-        return;
-      }
-      const restoredRounds: Record<string, number> = {};
-      const restoredStore: Record<string, BoardData> = {};
-      list.forEach((b) => {
-        const c = readBoardCache(b.id);
-        if (!c) return;
-        restoredRounds[b.id] = c.round;
-        restoredStore[`${b.id}@${c.round}`] = { books: c.books, desc: c.desc || b.desc };
+      })
+      .catch((e: unknown) => {
+        if (!alive) return;
+        // 失败不再停在无限「正在加载榜单…」，显示原因 + 点击重试
+        setBoardsError(humanizeError(e, '榜单加载失败'));
+        setHydrated(true);
       });
-      setBoards(list);
-      setRounds(restoredRounds);
-      setStore(restoredStore);
-      setActive((cur) => (list.some((b) => b.id === cur) ? cur : 'recommend'));
-      setHydrated(true);
-    });
-  }, []);
+    return () => {
+      alive = false;
+    };
+  }, [boardsRetryKey]);
 
   const board = boards.find((b) => b.id === active);
 
   useEffect(() => {
-    if (!hydrated || !active) return;
+    if (!hydrated || !active || !isHomeRankTabBoard(active)) return;
     // 这一批已经有数据 / 正在拉，就什么都不做：刷新页面或切回来都不重复请求
     if (store[key] || inflight.current.has(key)) return;
 
@@ -158,7 +195,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, active, key]);
+  }, [hydrated, active, key, boardRetryTick]);
 
   // 听书榜/听书推荐里的书可能是纯有声版 id：不等待接口，直接用榜单带的 novelId（或原 id）进正文；
   // 有声版 id 的原小说映射由阅读页后台补。是否真人主播也由阅读页拿到音色后判断。
@@ -172,8 +209,8 @@ export default function Home() {
     nav(`/reader/${encodeURIComponent(textId)}?listen=1`);
   }, [nav]);
 
-  // random 是换一批的兜底通道，不作为 tab 出现
-  const tabs = boards.filter((b) => b.id !== 'random');
+  // 榜单 tab：random 是换一批的兜底通道；听书榜在上方「听书榜」区块单独呈现，不重复出 tab
+  const tabs = boards.filter((b) => isHomeRankTabBoard(b.id));
 
   // 换一批：只把当前榜的批次加一，触发上面那个 effect 重新拉一次
   const refresh = useCallback(() => {
@@ -207,10 +244,25 @@ export default function Home() {
         )}
       </header>
 
+      <AudioRankSection />
+
       {boards.length === 0 ? (
-        <div className="loading">
-          <InlineLoading text="正在加载榜单…" />
-        </div>
+        !hydrated ? (
+          <div className="loading">
+            <InlineLoading text="正在加载榜单…" />
+          </div>
+        ) : (
+          <div className="home-section-error" role="status">
+            <span className="home-section-error-text">{boardsError || '暂时没有可用榜单'}</span>
+            <button
+              type="button"
+              className="home-section-retry"
+              onClick={() => setBoardsRetryKey((k) => k + 1)}
+            >
+              点击重试
+            </button>
+          </div>
+        )
       ) : (
         <>
           <nav className="rank-tabs">
@@ -232,7 +284,16 @@ export default function Home() {
             </div>
           )}
           {error && !visibleData ? (
-            <div className="empty-state"><p>{error}</p></div>
+            <div className="empty-state home-board-error">
+              <p>{error}</p>
+              <button
+                type="button"
+                className="home-section-retry"
+                onClick={() => setBoardRetryTick((t) => t + 1)}
+              >
+                点击重试
+              </button>
+            </div>
           ) : !visibleData ? (
             <div className="rank-grid">
               {Array.from({ length: 12 }).map((_, i) => (
@@ -298,6 +359,8 @@ export default function Home() {
           )}
         </>
       )}
+
+      <PlazaSection />
     </div>
   );
 }

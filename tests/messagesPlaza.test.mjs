@@ -1012,9 +1012,10 @@ test('路由与导航接线：/messages 与 /plaza 子路由、Layout 入口与�
   ]) {
     assert.ok(app.includes(route), `App.tsx 应注册路由 ${route}`);
   }
+  assert.ok(app.includes('to="/#plaza"'), '旧 /plaza 路由重定向到发现页广场区块');
   const layout = readSource('src/components/Layout/index.tsx');
   assert.ok(layout.includes("to: '/messages'"));
-  assert.ok(layout.includes("to: '/plaza'"));
+  assert.ok(!layout.includes("to: '/plaza'"), '侧栏已去掉 /plaza 单列入口，广场并入发现页');
   assert.ok(layout.includes('sidebar-item-badge'));
   assert.ok(layout.includes('messageCenter'));
   assert.ok(layout.includes('30000'));

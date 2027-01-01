@@ -1,0 +1,232 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ReloadOutlined, RightOutlined } from '@ant-design/icons';
+import CommunityCard from '@/components/CommunityCard';
+import ErrorRetry from '@/components/ErrorRetry';
+import InlineLoading from '@/components/InlineLoading';
+import { communityTopicPath } from '@/services/communityApi';
+import {
+  appendPlazaPage,
+  canLoadMorePlaza,
+  errorText,
+  feedItemKey,
+  PLAZA_FILTER_AUTO_FETCH_LIMIT,
+  plazaFeed,
+  plazaMore,
+  plazaStateFromFeed,
+  type PlazaFeedState,
+} from '@/services/messagesApi';
+import { plazaItemToCommunityCard } from '@/utils/plazaPreview';
+
+const INITIAL_VISIBLE = 4;
+const MORE_STEP = 4;
+
+/**
+ * 发现页「广场」融合区块：承接原 /plaza 的帖子/话题/书单 feed（plazaFeed/plazaMore），
+ * 直接复用社区广场的卡片组件与栅格版式；完整社区讨论走侧栏唯一入口「社区广场」。
+ */
+export default function PlazaSection() {
+  const nav = useNavigate();
+  const [state, setState] = useState<PlazaFeedState | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState('');
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE);
+  const [retryKey, setRetryKey] = useState(0);
+  const seqRef = useRef(0);
+  const moreBusyRef = useRef(false);
+
+  useEffect(() => {
+    const seq = ++seqRef.current;
+    let alive = true;
+    setLoading(true);
+    setError('');
+    setMoreError('');
+    moreBusyRef.current = false;
+
+    void (async () => {
+      const res = await plazaFeed(retryKey > 0 ? { refresh: true } : {});
+      if (seq !== seqRef.current) return null;
+      let next = plazaStateFromFeed(res);
+      let extra = 0;
+      // 首屏全被过滤且服务端还有更多时自动续拉，最多 N 页，避免卡空态
+      while (
+        next.items.length === 0 &&
+        next.hasMore &&
+        extra < PLAZA_FILTER_AUTO_FETCH_LIMIT
+      ) {
+        extra += 1;
+        const more = await plazaMore({
+          sessionId: next.sessionId || undefined,
+          nextOffset: next.nextOffset,
+        });
+        if (seq !== seqRef.current) return null;
+        next = appendPlazaPage(next, more);
+      }
+      return next;
+    })()
+      .then((next) => {
+        if (!alive || seq !== seqRef.current || !next) return;
+        setState(next);
+        setVisibleCount(INITIAL_VISIBLE);
+      })
+      .catch((err) => {
+        if (!alive || seq !== seqRef.current) return;
+        setError(errorText(err, '广场加载失败'));
+      })
+      .finally(() => {
+        if (alive && seq === seqRef.current) setLoading(false);
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [retryKey]);
+
+  const refresh = useCallback(() => setRetryKey((k) => k + 1), []);
+
+  const loadMore = useCallback(async (): Promise<PlazaFeedState | null> => {
+    const current = state;
+    if (!current || moreBusyRef.current) return null;
+    if (!current.hasMore || current.items.length === 0) return current;
+    const seq = seqRef.current;
+    moreBusyRef.current = true;
+    setLoadingMore(true);
+    setMoreError('');
+    try {
+      let next = current;
+      let extra = 0;
+      do {
+        const res = await plazaMore({
+          sessionId: next.sessionId || undefined,
+          nextOffset: next.nextOffset,
+        });
+        if (seq !== seqRef.current) return null;
+        next = appendPlazaPage(next, res);
+        if (next.items.length > current.items.length) break;
+        if (!next.hasMore) break;
+        if (next.sessionId === current.sessionId && next.nextOffset === current.nextOffset) {
+          break;
+        }
+        extra += 1;
+      } while (extra < PLAZA_FILTER_AUTO_FETCH_LIMIT);
+      if (seq !== seqRef.current) return null;
+      setState(next);
+      return next;
+    } catch (err) {
+      if (seq === seqRef.current) setMoreError(errorText(err, '加载更多失败'));
+      return null;
+    } finally {
+      if (seq === seqRef.current) {
+        moreBusyRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [state]);
+
+  const openCard = (cardId: string, kind: string) => {
+    if (!cardId) return;
+    if (kind === 'post') {
+      nav(`/plaza/post/${encodeURIComponent(cardId)}`, { state: { fromPlaza: true } });
+      return;
+    }
+    nav(communityTopicPath(cardId), { state: { fromCommunity: true } });
+  };
+
+  const showMore = async () => {
+    if (!state) return;
+    if (visibleCount < state.items.length) {
+      setVisibleCount((count) => Math.min(state.items.length, count + MORE_STEP));
+      return;
+    }
+    if (!canLoadMorePlaza(state) || loadingMore) return;
+    const next = await loadMore();
+    if (next) setVisibleCount(next.items.length);
+  };
+
+  const items = state ? state.items.slice(0, visibleCount) : [];
+  const hasMoreVisible = !!state && (visibleCount < state.items.length || canLoadMorePlaza(state));
+
+  return (
+    <section className="home-plaza-section" id="plaza" aria-label="广场">
+      <header className="home-section-head">
+        <div className="home-section-heading">
+          <h2 className="home-section-title">广场</h2>
+          <p className="home-section-sub">书友正在聊的帖子、话题与书单</p>
+        </div>
+        <div className="home-plaza-actions">
+          <button
+            type="button"
+            className="mp-refresh-btn home-plaza-refresh"
+            onClick={refresh}
+            disabled={loading}
+            aria-label="刷新广场"
+            title="刷新广场"
+          >
+            <ReloadOutlined spin={loading} />
+          </button>
+          <button
+            type="button"
+            className="cm-link-btn home-plaza-community-link"
+            onClick={() => nav('/community')}
+          >
+            进入社区广场 <RightOutlined />
+          </button>
+        </div>
+      </header>
+
+      {loading && !state ? (
+        <div className="cm-feed home-plaza-feed" aria-label="正在加载广场" aria-busy="true">
+          {[0, 1, 2, 3].map((index) => (
+            <div className="pl-card cm-card home-plaza-skeleton" key={index}>
+              <div className="cm-group-hero home-plaza-skeleton-media" />
+              <div className="pl-card-body">
+                <div className="skeleton-line" />
+                <div className="skeleton-line short" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : error && !state ? (
+        <div className="home-plaza-error">
+          <ErrorRetry message={error} onRetry={refresh} />
+        </div>
+      ) : state && state.items.length === 0 ? (
+        <div className="home-plaza-empty">
+          <p>广场暂时没有内容</p>
+          <button type="button" className="mp-load-more" onClick={refresh}>
+            刷新看看
+          </button>
+        </div>
+      ) : state ? (
+        <>
+          {error && <ErrorRetry compact message={error} onRetry={refresh} />}
+          <div className="cm-feed home-plaza-feed">
+            {items.map((item, index) => {
+              const card = plazaItemToCommunityCard(item);
+              return (
+                <CommunityCard
+                  key={`${feedItemKey(item)}:${index}`}
+                  item={card}
+                  tone={index}
+                  clickable={!!card.id}
+                  onOpen={(c) => openCard(c.id, card.type)}
+                />
+              );
+            })}
+          </div>
+          <div className="mp-list-footer">
+            {moreError && <ErrorRetry compact message={moreError} onRetry={() => void loadMore()} />}
+            {loadingMore && <InlineLoading text="正在加载更多…" inline />}
+            {!loadingMore && !moreError && hasMoreVisible && (
+              <button type="button" className="mp-load-more" onClick={() => void showMore()}>
+                {visibleCount < state.items.length ? '展开更多' : '加载更多'}
+              </button>
+            )}
+          </div>
+        </>
+      ) : null}
+    </section>
+  );
+}
