@@ -571,3 +571,331 @@
     width: 100%;
   }
 }
+
+/* 阶段4：书籍评分摘要 / 热门书评预览 / 书评列表页（只读） */
+.review-preview {
+  margin: 24px 0 8px;
+}
+
+.review-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.review-preview-head .section-title {
+  margin-bottom: 0;
+}
+
+.review-more-link,
+.review-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.review-more-link:hover,
+.review-more-btn:hover {
+  background: var(--accent-soft);
+}
+
+.review-more-btn {
+  margin-top: 10px;
+  padding: 7px 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+.review-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.review-hint {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.review-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.review-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.review-card-who {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.review-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.review-stars {
+  display: inline-flex;
+  gap: 1px;
+  color: #f5a623;
+  font-size: 11px;
+}
+
+.review-content {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.review-card.compact .review-content {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.review-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.review-images .ant-image,
+.review-image {
+  border-radius: 8px;
+  overflow: hidden;
+  object-fit: cover;
+}
+
+.review-card-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.review-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.6;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.review-tag.author-liked {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.review-card-stats {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.review-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.review-stat.liked {
+  color: var(--accent);
+}
+
+.review-card-skeleton {
+  min-height: 92px;
+  gap: 8px;
+}
+
+.reviews-page {
+  max-width: 860px;
+}
+
+.reviews-book-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 12px 0 16px;
+}
+
+.reviews-book-copy {
+  min-width: 0;
+}
+
+.reviews-book-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.reviews-book-author {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.reviews-score-box {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.reviews-score-value {
+  font-family: var(--font-serif);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--accent);
+}
+
+.reviews-score-count {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.reviews-dist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+}
+
+.reviews-dist-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.reviews-dist-star {
+  flex: none;
+  width: 34px;
+}
+
+.reviews-dist-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-primary);
+  overflow: hidden;
+}
+
+.reviews-dist-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.reviews-dist-percent {
+  flex: none;
+  width: 38px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.reviews-sort-tabs {
+  margin-bottom: 16px;
+}
+
+.reviews-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.reviews-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.reviews-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 0 8px;
+}
+
+@media (max-width: 640px) {
+  .reviews-book-head {
+    align-items: flex-start;
+  }
+
+  .reviews-book-title {
+    font-size: 19px;
+  }
+
+  .reviews-score-value {
+    font-size: 24px;
+  }
+
+  .review-card {
+    padding: 12px;
+  }
+}

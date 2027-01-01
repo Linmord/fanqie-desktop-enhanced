@@ -193,6 +193,20 @@ export const audioCacheClear = (
     : Promise.reject(new Error('当前客户端不支持按书清理听书缓存'));
 export const commentEmojis = api.commentEmojis.bind(api);
 export const categories = api.categories.bind(api);
+
+// 书籍评分摘要与书评列表（只读）：旧服务端/旧静态预览没有这两个方法时拒绝，由页面优雅降级
+export const canBookReviews = typeof api.bookReviewSummary === 'function' && typeof api.bookReviews === 'function';
+export const bookReviewSummary = (
+  bookId: string,
+): Promise<import('@/types').BookReviewSummary> =>
+  api.bookReviewSummary?.(bookId) ?? Promise.reject(new Error('当前服务端不支持书评'));
+export const bookReviews = (
+  bookId: string,
+  sort: import('@/types').BookReviewSort = 'all',
+  cursor = '',
+  count = 20,
+): Promise<import('@/types').BookReviewsResult> =>
+  api.bookReviews?.(bookId, sort, cursor, count) ?? Promise.reject(new Error('当前服务端不支持书评'));
 export const ranking = api.ranking.bind(api);
 export const recommend = api.recommend.bind(api);
 export const rankBoards = api.rankBoards.bind(api);

@@ -39,8 +39,10 @@ export interface Book {
   vid?: string;
   /** 短剧总集数 */
   episodeCount?: number;
-  /** 短剧评分（App 里显示的 8.2 这种字符串） */
+  /** 评分（短剧评分或书籍评分，App 里显示的 8.2 这种字符串） */
   score?: string;
+  /** 评分人数（书籍详情接口可能返回） */
+  scoreCount?: number;
   /** 竖屏短剧 */
   vertical?: boolean;
 }
@@ -746,4 +748,51 @@ export interface AccountInfo {
   deviceIds?: string[];
   current: boolean;
   deviceWarning?: string;
+}
+
+/** 书评作者（字段缺失时前端显示匿名/占位） */
+export interface BookReviewUser {
+  name?: string;
+  avatar?: string;
+}
+
+/** 书评（只读） */
+export interface BookReview {
+  id: string;
+  user?: BookReviewUser;
+  content: string;
+  images?: string[];
+  /** 发表时间（秒级时间戳） */
+  timestamp?: number;
+  /** 阅读时长（秒） */
+  readDuration?: number;
+  /** 听书时长（秒） */
+  listenDuration?: number;
+  readBookCount?: number;
+  authorLiked?: boolean;
+  liked?: boolean;
+  likedCount?: number;
+  replyCount?: number;
+  /** 评分星数（1-5） */
+  stars?: number;
+}
+
+/** 书籍评分摘要；分布不可用时 distAvailable 为 false 或 dist 为空 */
+export interface BookReviewSummary {
+  score?: string | number;
+  count?: number;
+  total?: number;
+  dist?: number[];
+  distAvailable?: boolean;
+}
+
+/** 书评排序方式 */
+export type BookReviewSort = 'all' | 'latest' | 'likes' | 'long';
+
+/** 书评分页结果 */
+export interface BookReviewsResult {
+  items: BookReview[];
+  cursor?: string;
+  hasMore?: boolean;
+  total?: number;
 }

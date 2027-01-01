@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeftOutlined, CloudDownloadOutlined, CustomerServiceOutlined, DeleteOutlined,
+  ArrowLeftOutlined, CloudDownloadOutlined, CustomerServiceOutlined, DeleteOutlined, RightOutlined,
 } from '@ant-design/icons';
 import InlineLoading from '@/components/InlineLoading';
 import BookBadges from '@/components/BookBadges';
+import ReviewCard from '@/components/ReviewCard';
 import { humanizeError } from '@/utils/toast';
 import { imageSrc } from '@/utils/image';
 import { bookStatBadges } from '@/utils/bookMeta';
+import {
+  formatReviewCount,
+  normalizeReviewPage,
+  normalizeReviewSummary,
+  reviewCountOf,
+  summaryScoreText,
+} from '@/utils/reviewFormat';
 import * as api from '@/services/api';
 import { loadCatalog, peekCatalog } from '@/services/catalog';
 import { loadDramaAdaptations, type DramaAdaptation } from '@/services/dramaAdaptations';
@@ -22,7 +30,7 @@ import {
   COMIC_QUALITY_OPTIONS, normalizeComicQuality, readComicDownloadQuality, writeComicDownloadQuality,
 } from '@/services/downloadPrefs';
 import { taskSpeedText } from '@/services/downloadMetrics';
-import type { Book, Chapter, ComicQuality, OfflineItem } from '@/types';
+import type { Book, BookReview, BookReviewSummary, Chapter, ComicQuality, OfflineItem } from '@/types';
 
 // 统一走 humanizeError：不把接口地址和 tcp 细节甩给用户
 const errText = (e: unknown) => humanizeError(e, '操作失败');
@@ -59,6 +67,12 @@ export default function BookDetail() {
   const [adaptations, setAdaptations] = useState<DramaAdaptation[]>([]);
   const [adaptationLoading, setAdaptationLoading] = useState(true);
   const [adaptationKind, setAdaptationKind] = useState<'comic' | 'live' | 'ai' | 'audio' | ''>('');
+  // 书评只读预览：RPC 不可用/失败时仅显示一行轻提示，不影响详情页其它功能
+  const [reviewSummary, setReviewSummary] = useState<BookReviewSummary | null>(null);
+  const [hotReviews, setHotReviews] = useState<BookReview[]>([]);
+  const [reviewLoading, setReviewLoading] = useState(true);
+  const [reviewUnavailable, setReviewUnavailable] = useState(false);
+  const [reviewTotal, setReviewTotal] = useState<number | null>(null);
   const [otherExpanded, setOtherExpanded] = useState(false);
   const [seriesExpanded, setSeriesExpanded] = useState(false);
   const [gridColumns, setGridColumns] = useState(8);
@@ -242,6 +256,50 @@ export default function BookDetail() {
       .finally(() => {
         if (alive) setAdaptationLoading(false);
       });
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+
+  useEffect(() => {
+    if (!id) {
+      setReviewSummary(null);
+      setHotReviews([]);
+      setReviewLoading(false);
+      setReviewUnavailable(false);
+      setReviewTotal(null);
+      return;
+    }
+    let alive = true;
+    setReviewSummary(null);
+    setHotReviews([]);
+    setReviewLoading(true);
+    setReviewUnavailable(false);
+    setReviewTotal(null);
+    const summaryTask = api
+      .bookReviewSummary(id)
+      .then((res) => {
+        if (alive) setReviewSummary(normalizeReviewSummary(res));
+      })
+      .catch(() => {
+        if (alive) setReviewSummary(null);
+      });
+    const reviewsTask = api
+      .bookReviews(id, 'all', '', 3)
+      .then((res) => {
+        if (!alive) return;
+        const page = normalizeReviewPage(res);
+        setHotReviews(page.items.slice(0, 3));
+        setReviewTotal(page.total);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setHotReviews([]);
+        setReviewUnavailable(true);
+      });
+    void Promise.allSettled([summaryTask, reviewsTask]).finally(() => {
+      if (alive) setReviewLoading(false);
+    });
     return () => {
       alive = false;
     };
@@ -496,6 +554,11 @@ export default function BookDetail() {
   })();
 
   const statBadges = bookStatBadges(book);
+  const summaryScore = !book.score ? summaryScoreText(reviewSummary) : '';
+  const reviewCount =
+    reviewCountOf(reviewSummary) ?? (typeof book.scoreCount === 'number' ? book.scoreCount : null);
+  const reviewCountText = formatReviewCount(reviewCount);
+  const hasHeaderReview = Boolean(summaryScore || reviewCountText);
 
   return (
     <div ref={contentRef}>
@@ -535,13 +598,19 @@ export default function BookDetail() {
               <span>{(book.wordCount / 10000).toFixed(1)}万字</span>
             )}
           </div>
-          {statBadges.length > 0 && (
+          {(statBadges.length > 0 || hasHeaderReview) && (
             <div className="detail-stats">
               {statBadges.map((item) => (
                 <span key={item.key} className={`detail-stat detail-stat-${item.key}`}>
                   {item.text}
                 </span>
               ))}
+              {summaryScore && (
+                <span className="detail-stat detail-stat-score">评分 {summaryScore}</span>
+              )}
+              {reviewCountText && (
+                <span className="detail-stat detail-stat-review-count">{reviewCountText}</span>
+              )}
             </div>
           )}
           <p className="detail-desc">{book.description}</p>
@@ -628,6 +697,51 @@ export default function BookDetail() {
           {offlineErr && <p className="offline-hint error">{offlineErr}</p>}
         </div>
       </div>
+
+      <section className="review-preview" aria-label="热门书评">
+        <div className="review-preview-head">
+          <h2 className="section-title">热门书评</h2>
+          {!reviewLoading && !reviewUnavailable && hotReviews.length > 0 && (
+            <button
+              type="button"
+              className="review-more-link"
+              onClick={() => nav(`/book/${encodeURIComponent(book.id)}/reviews`)}
+            >
+              查看全部{reviewTotal !== null && reviewTotal > 0 ? `（${reviewTotal}）` : ''} <RightOutlined />
+            </button>
+          )}
+        </div>
+        {reviewLoading ? (
+          <div className="review-preview-skeleton" role="status" aria-live="polite">
+            {Array.from({ length: 2 }, (_, index) => (
+              <div className="review-card review-card-skeleton" key={index}>
+                <div className="skeleton-line short" />
+                <div className="skeleton-line" />
+                <div className="skeleton-line" />
+              </div>
+            ))}
+          </div>
+        ) : reviewUnavailable ? (
+          <p className="review-hint">书评暂不可用</p>
+        ) : hotReviews.length === 0 ? (
+          <p className="review-hint">暂无书评</p>
+        ) : (
+          <>
+            <div className="review-preview-list">
+              {hotReviews.map((review) => (
+                <ReviewCard key={review.id} review={review} compact />
+              ))}
+            </div>
+            <button
+              type="button"
+              className="review-more-btn"
+              onClick={() => nav(`/book/${encodeURIComponent(book.id)}/reviews`)}
+            >
+              更多书评 <RightOutlined />
+            </button>
+          </>
+        )}
+      </section>
 
       {adaptationLoading && adaptations.length === 0 && (
         <>

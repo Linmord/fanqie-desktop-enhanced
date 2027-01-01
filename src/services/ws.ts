@@ -11,6 +11,9 @@ import type { AppPaths, CacheResource, CacheStat, DeviceInfo, DeviceRegistration
   AudioTone,
   Book,
   Bookmark,
+  BookReviewSort,
+  BookReviewSummary,
+  BookReviewsResult,
   BookshelfItem,
   Chapter,
   ChapterContent,
@@ -277,6 +280,9 @@ export async function call<T>(method: string, params: Record<string, unknown> = 
 export const ws: NativeAPI = {
   search: (query, page) => call<SearchResult>('search', { query, page }),
   bookDetail: (bookId) => call<Book | null>('bookDetail', { bookId }),
+  bookReviewSummary: (bookId) => call<BookReviewSummary>('bookReviewSummary', { bookId }),
+  bookReviews: (bookId, sort: BookReviewSort = 'all', cursor = '', count = 20) =>
+    call<BookReviewsResult>('bookReviews', { bookId, sort, cursor, count }),
   chapters: (bookId) => call<Chapter[]>('chapters', { bookId }),
   chapterContent: (itemId, force, comicQuality) =>
     call<ChapterContent>('chapterContent', {

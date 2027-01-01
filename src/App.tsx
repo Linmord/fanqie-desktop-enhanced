@@ -19,6 +19,7 @@ const AudioZone = lazy(() => import('./pages/AudioZone'));
 const Me = lazy(() => import('./pages/Me'));
 const Bookshelf = lazy(() => import('./pages/Bookshelf'));
 const BookDetail = lazy(() => import('./pages/BookDetail'));
+const BookReviews = lazy(() => import('./pages/BookReviews'));
 const Reader = lazy(() => import('./pages/Reader'));
 const Drama = lazy(() => import('./pages/Drama'));
 const AudioNarrationPage = lazy(() => import('./pages/AudioNarration'));
@@ -130,6 +131,7 @@ export default function App() {
           {/* 历史已并入书架页，老链接与书签重定向过去 */}
           <Route path="/history" element={<Navigate to="/bookshelf?tab=history" replace />} />
           <Route path="/book/:id" element={<Page><BookDetail /></Page>} />
+          <Route path="/book/:id/reviews" element={<Page><BookReviews /></Page>} />
           <Route path="/settings" element={<Page><Settings /></Page>} />
           <Route path="/downloads" element={<Page><Downloads /></Page>} />
           {/* 消息中心（只读浏览） */}

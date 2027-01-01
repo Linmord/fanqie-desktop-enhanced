@@ -4,6 +4,15 @@
 interface NativeAPI {
   search(query: string, page?: number): Promise<import('./types').SearchResult>;
   bookDetail(bookId: string): Promise<import('./types').Book | null>;
+  /** 书籍评分摘要（Go 阶段3 新增；旧服务端没有时前端优雅降级） */
+  bookReviewSummary?(bookId: string): Promise<import('./types').BookReviewSummary>;
+  /** 书籍书评列表（只读分页） */
+  bookReviews?(
+    bookId: string,
+    sort?: import('./types').BookReviewSort,
+    cursor?: string,
+    count?: number,
+  ): Promise<import('./types').BookReviewsResult>;
   chapters(bookId: string): Promise<import('./types').Chapter[]>;
   chapterContent(itemId: string, force?: boolean, comicQuality?: import('./types').ComicQuality): Promise<import('./types').ChapterContent>;
   commentStats(itemId: string): Promise<Record<string, number>>;
