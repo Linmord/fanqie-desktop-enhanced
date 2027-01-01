@@ -68,6 +68,7 @@ const navItems = [
   { to: '/messages', icon: <MessageOutlined />, label: '消息' },
   { to: '/community', icon: <FireOutlined />, label: '社区广场' },
   { to: '/plaza', icon: <CompassOutlined />, label: '广场' },
+  { to: '/me', icon: <UserOutlined />, label: '我的' },
 ];
 
 const tabKindLabel: Record<SidebarTabKind, string> = {

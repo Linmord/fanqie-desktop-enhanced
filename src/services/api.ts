@@ -503,3 +503,7 @@ export const dramaDanmaku = (
   api.dramaDanmaku
     ? api.dramaDanmaku(videoId, seriesId, startOffsetTime, durationSeconds, cursor)
     : Promise.resolve({ items: [] });
+
+// 搜索页热搜词：复用社区只读数据层（与 Community/HotSearch 同一 RPC）
+export { communityHotSearch } from './communityApi';
+export type { CommunityHotSearchResult, HotSearchItem } from './communityApi';

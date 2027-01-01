@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { FireOutlined } from '@ant-design/icons';
 import BookCard from '@/components/BookCard';
 import ErrorRetry from '@/components/ErrorRetry';
 import InlineLoading from '@/components/InlineLoading';
 import * as api from '@/services/api';
 import { humanizeError } from '@/utils/toast';
 import { mergeBookPage } from '@/utils/bookPaging';
+import { normalizeHotSearchWords } from '@/utils/searchHot';
 import {
   addSearchHistory,
   normalizeSearchQuery,
@@ -56,6 +58,8 @@ export default function Search() {
   const [error, setError] = useState('');
   const [moreError, setMoreError] = useState('');
   const [history, setHistory] = useState<string[]>(() => readSearchHistory());
+  const [hotWords, setHotWords] = useState<string[]>([]);
+  const [hotLoading, setHotLoading] = useState(true);
 
   const booksRef = useRef<Book[]>([]);
   const historyRef = useRef<string[]>(history);
@@ -106,6 +110,26 @@ export default function Search() {
     },
     [applyBooks, updateHistory],
   );
+
+  // 热搜词：复用社区热搜 RPC，仅 available && items 非空时展示；失败静默隐藏，不阻塞搜索
+  useEffect(() => {
+    let alive = true;
+    setHotLoading(true);
+    void api
+      .communityHotSearch()
+      .then((res) => {
+        if (alive) setHotWords(normalizeHotSearchWords(res));
+      })
+      .catch(() => {
+        if (alive) setHotWords([]);
+      })
+      .finally(() => {
+        if (alive) setHotLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // URL ?q=xxx（书籍详情作者名点击会跳过来）：进入时自动填充并搜索一次
   useEffect(() => {
@@ -238,36 +262,74 @@ export default function Search() {
         <div className="empty-state">
           <p>未找到相关书籍</p>
         </div>
-      ) : history.length > 0 ? (
-        <section className="search-history" aria-label="搜索历史">
-          <div className="search-history-head">
-            <h2 className="search-history-title">搜索历史</h2>
-            <button
-              type="button"
-              className="search-history-clear"
-              onClick={() => updateHistory([])}
-            >
-              清空
-            </button>
-          </div>
-          <div className="search-history-list">
-            {history.map((term) => (
-              <button
-                key={term}
-                type="button"
-                className="search-history-chip"
-                title={term}
-                onClick={() => searchFromHistory(term)}
-              >
-                {term}
-              </button>
-            ))}
-          </div>
-        </section>
       ) : (
-        <div className="empty-state">
-          <p>搜索你想看的小说</p>
-        </div>
+        <>
+          {(hotLoading || hotWords.length > 0) && (
+            <section className="search-hot" aria-label="热搜">
+              <div className="search-history-head">
+                <h2 className="search-history-title">
+                  <FireOutlined className="search-hot-icon" /> 热搜
+                </h2>
+              </div>
+              {hotLoading ? (
+                <div className="search-hot-skeleton" aria-label="正在加载热搜">
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
+                    <span key={index} className="search-hot-skeleton-chip" />
+                  ))}
+                </div>
+              ) : (
+                <div className="search-history-list">
+                  {hotWords.map((word, index) => (
+                    <button
+                      key={word}
+                      type="button"
+                      className={`search-hot-chip${index < 3 ? ' top' : ''}`}
+                      title={word}
+                      onClick={() => searchFromHistory(word)}
+                    >
+                      <span className="search-hot-rank">{index + 1}</span>
+                      <span className="search-hot-word">{word}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {history.length > 0 && (
+            <section className="search-history" aria-label="搜索历史">
+              <div className="search-history-head">
+                <h2 className="search-history-title">搜索历史</h2>
+                <button
+                  type="button"
+                  className="search-history-clear"
+                  onClick={() => updateHistory([])}
+                >
+                  清空
+                </button>
+              </div>
+              <div className="search-history-list">
+                {history.map((term) => (
+                  <button
+                    key={term}
+                    type="button"
+                    className="search-history-chip"
+                    title={term}
+                    onClick={() => searchFromHistory(term)}
+                  >
+                    {term}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {!hotLoading && hotWords.length === 0 && history.length === 0 && (
+            <div className="empty-state">
+              <p>搜索你想看的小说</p>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
