@@ -18,6 +18,7 @@ import {
   HistoryOutlined,
   DownOutlined,
   AppstoreOutlined,
+  CustomerServiceOutlined,
   CloseOutlined,
   DownloadOutlined,
   UserAddOutlined,
@@ -57,6 +58,8 @@ const appearanceIcon = {
 
 const navItems = [
   { to: '/', icon: <HomeOutlined />, label: '发现' },
+  { to: '/categories', icon: <AppstoreOutlined />, label: '书城' },
+  { to: '/audio', icon: <CustomerServiceOutlined />, label: '听书' },
   { to: '/search', icon: <SearchOutlined />, label: '搜索' },
   // 历史并进了书架页的选项卡，导航里不再单独占一项
   { to: '/bookshelf', icon: <BookOutlined />, label: '书架' },

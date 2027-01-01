@@ -7,6 +7,7 @@ import InlineLoading from '@/components/InlineLoading';
 import BookBadges from '@/components/BookBadges';
 import { humanizeError } from '@/utils/toast';
 import { imageSrc } from '@/utils/image';
+import { bookStatBadges } from '@/utils/bookMeta';
 import * as api from '@/services/api';
 import { loadCatalog, peekCatalog } from '@/services/catalog';
 import { loadDramaAdaptations, type DramaAdaptation } from '@/services/dramaAdaptations';
@@ -494,6 +495,8 @@ export default function BookDetail() {
     );
   })();
 
+  const statBadges = bookStatBadges(book);
+
   return (
     <div ref={contentRef}>
       {backBar}
@@ -515,7 +518,16 @@ export default function BookDetail() {
         <div className="detail-info">
           <h1 className="detail-title">{book.title}</h1>
           <div className="detail-meta">
-            <span>{book.author}</span>
+            {book.author ? (
+              <button
+                type="button"
+                className="detail-author-link"
+                title={`搜索作者 ${book.author}`}
+                onClick={() => nav(`/search?q=${encodeURIComponent(book.author)}`)}
+              >
+                {book.author}
+              </button>
+            ) : null}
             <span>{book.category}</span>
             <span>{book.status}</span>
             {book.audio && <span>有声书</span>}
@@ -523,6 +535,15 @@ export default function BookDetail() {
               <span>{(book.wordCount / 10000).toFixed(1)}万字</span>
             )}
           </div>
+          {statBadges.length > 0 && (
+            <div className="detail-stats">
+              {statBadges.map((item) => (
+                <span key={item.key} className={`detail-stat detail-stat-${item.key}`}>
+                  {item.text}
+                </span>
+              ))}
+            </div>
+          )}
           <p className="detail-desc">{book.description}</p>
           <div className="detail-actions">
             <button className="btn-primary" onClick={startReading}>
