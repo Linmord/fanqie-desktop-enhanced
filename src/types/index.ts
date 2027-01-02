@@ -15,6 +15,8 @@ export interface Book {
   rankScore?: string;
   /** APP 榜单里带的阅读/收听人气文案（如「6027人在听」） */
   readCntText?: string;
+  /** 听书频道条目带的收听数 */
+  listenCount?: number;
   /** APP 榜单里带的书架收藏数 */
   shelfCount?: number;
   /** 是不是漫画书（后端按 comic_book_type / img_number / 每章字数判的） */
@@ -84,12 +86,25 @@ export interface RankBoardMeta {
   group: string;
 }
 
+/** 榜单条目：书/短剧/漫剧/作者共用，按 type 区分（v7.5.1 新榜单） */
+export interface RankBoardItem extends Book {
+  name?: string;
+  avatar?: string;
+  authorId?: string;
+  bookTitle?: string;
+  tags?: string | string[];
+  isAuthor?: boolean;
+  manju?: boolean;
+  playCount?: number;
+  episodeMs?: number;
+}
+
 /** 一个榜单的书 */
 export interface RankBoardResult {
   id: string;
   name: string;
   desc: string;
-  books: Book[];
+  books: RankBoardItem[];
   total: number;
   hasMore: boolean;
 }
@@ -808,6 +823,10 @@ export interface BookReviewSummary {
   total?: number;
   dist?: number[];
   distAvailable?: boolean;
+  /** 上游排序列表（all/latest/likes/long），旧服务端没有时前端本地兜底 */
+  sorts?: { key: string; name: string }[];
+  /** 分布不可用时的说明文案（例如真实接口未提供评分分布） */
+  distNote?: string;
 }
 
 /** 书评排序方式 */
@@ -944,4 +963,236 @@ export interface CircleSyncResult {
   cursor: string;
   hasMore: boolean;
   total: number;
+}
+
+/* ---------- v7.5.1 r3：searchTab 真分类搜索 ---------- */
+
+export type SearchTabKey =
+  | 'all'
+  | 'community'
+  | 'drama'
+  | 'manju'
+  | 'comic'
+  | 'audio'
+  | 'book'
+  | 'buybook'
+  | 'fulltext'
+  | 'user';
+
+export interface SearchTabItem {
+  type?: string;
+  id?: string;
+  title?: string;
+  author?: string;
+  cover?: string;
+  abstract?: string;
+  highlightTitle?: string;
+  highlightAbstract?: string;
+  highlightContent?: string;
+  highlightTitleRich?: string;
+  highlightAbstractRich?: string;
+  category?: string;
+  tags?: string;
+  score?: number;
+  bookId?: string;
+  creationStatus?: string;
+  status?: string;
+  latestChapter?: string;
+  wordCount?: number;
+  readCount?: number;
+  listenCount?: number;
+  serialCount?: number;
+  readCntText?: string;
+  vid?: string;
+  seriesId?: string;
+  episodeCount?: number;
+  episode?: number;
+  playCount?: number;
+  duration?: number;
+  recText?: string;
+  rawBookName?: string;
+  drama?: boolean;
+  manju?: boolean;
+  audio?: boolean;
+  comic?: boolean;
+  relatedNovelId?: string;
+  topicId?: string;
+  recommendGroupId?: string;
+  commentCount?: number;
+  visitCount?: number;
+  withBookCount?: number;
+  likedCount?: number;
+  userId?: string;
+  avatar?: string;
+  isAuthor?: boolean;
+  isVip?: boolean;
+  canFollow?: boolean;
+  encodeUserId?: string;
+  recommendText?: string;
+  description?: string;
+}
+
+export interface SearchTabMeta {
+  tabType?: number;
+  title?: string;
+  hasMore?: boolean;
+  nextOffset?: number;
+  passback?: string;
+  searchId?: string;
+  searchScene?: string;
+  selected?: boolean;
+  dataAvailable?: boolean;
+}
+
+export interface SearchTabResult {
+  query?: string;
+  tab?: string;
+  tabType?: number;
+  title?: string;
+  tabs?: SearchTabMeta[];
+  selectedTabIdx?: number;
+  selectedTabType?: number;
+  selectedTitle?: string;
+  items?: SearchTabItem[];
+  total?: number;
+  hasMore?: boolean;
+  nextOffset?: number;
+  passback?: string;
+  searchId?: string;
+  source?: string;
+}
+
+/* ---------- v7.5.1 r3：作者主页 ---------- */
+
+export interface AuthorBook {
+  type?: string;
+  id: string;
+  title: string;
+  author?: string;
+  cover?: string;
+  description?: string;
+  category?: string;
+  tags?: string;
+  latestChapter?: string;
+  score?: number;
+  wordCount?: number;
+  readCount?: number;
+  listenCount?: number;
+  serialCount?: number;
+  readCntText?: string;
+  bookType?: string;
+  audio?: boolean;
+  creationStatus?: string;
+  status?: string;
+}
+
+export interface AuthorProfileResult {
+  userId: string;
+  profile?: UserProfile | null;
+  books: AuthorBook[];
+  items?: AuthorBook[];
+  total: number;
+  hasMore: boolean;
+  nextOffset: number;
+  source?: string;
+}
+
+/* ---------- v7.5.1 r3：用户主页内容 tab ---------- */
+
+export type UserProfileTabKey = 'reviews' | 'creation' | 'discussion' | 'author';
+
+export interface UserProfileSubTab {
+  name: string;
+  tabType?: number;
+  total?: number;
+}
+
+export interface UserProfileTabMeta {
+  name?: string;
+  tabType?: number;
+  total?: number;
+  subTabs?: UserProfileSubTab[];
+}
+
+export interface ProfileContentTopic {
+  id?: string;
+  title?: string;
+  content?: string;
+  cover?: string;
+  timestamp?: number;
+  commentCount?: number;
+  likedCount?: number;
+  postCount?: number;
+}
+
+export interface ProfileContentUser {
+  name?: string;
+  avatar?: string;
+  userId?: string;
+}
+
+export interface ProfileContentItem {
+  type: string;
+  id: string;
+  title?: string;
+  content: string;
+  text?: string;
+  images?: string[];
+  timestamp?: number;
+  userId?: string;
+  commentType?: string | number;
+  liked?: boolean;
+  likedCount?: number;
+  replyCount?: number;
+  dataType?: number;
+  postType?: number;
+  score?: number;
+  readDuration?: number;
+  listenDuration?: number;
+  readBookCount?: number;
+  authorLiked?: boolean;
+  stars?: number;
+  serviceId?: number;
+  user?: ProfileContentUser;
+  topic?: ProfileContentTopic;
+  groupId?: string;
+  bookId?: string;
+  bookTitle?: string;
+  bookAuthor?: string;
+  bookCover?: string;
+  chapterTitle?: string;
+  rating?: number;
+  tags?: string | string[];
+}
+
+export interface UserProfileTabResult {
+  userId: string;
+  tab: string;
+  tabType: number;
+  items: ProfileContentItem[];
+  cursor: string;
+  hasMore: boolean;
+  total?: number;
+  tabs?: UserProfileTabMeta[];
+  subTabs?: UserProfileSubTab[];
+  highlight?: Record<string, unknown>;
+  source?: string;
+}
+
+/* ---------- v7.5.1 r3：听书频道 feed ---------- */
+
+export interface AudioFeedResult {
+  items: Book[];
+  books: Book[];
+  total: number;
+  offset: number;
+  nextOffset: number;
+  hasMore: boolean;
+  cellId: string;
+  planId: string;
+  sessionId: string;
+  algoType: number;
+  tabType?: number;
+  title?: string;
+  source?: string;
 }

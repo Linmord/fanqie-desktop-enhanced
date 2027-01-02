@@ -536,18 +536,22 @@ test('社区卡片/帖子作者 userId：顶层与嵌套 author 都能解析', (
 
 // ---------- 页面接线源码断言 ----------
 
-test('页面接线：搜索 5 个类型 Tab 调 search(query,page,type)，历史仍只在空态区', () => {
+test('页面接线：搜索 v3 走 searchTab 真分类 Tab，旧 search 保留兼容回退', () => {
   const search = read('src/pages/Search/index.tsx');
-  assert.match(search, /SEARCH_TYPE_TABS\.map/);
-  assert.match(search, /api\.search\(q, 0, nextType\)/);
-  assert.match(search, /api\.search\(q, nextPage, typeRef\.current\)/);
-  assert.match(search, /SearchResultCard/);
+  assert.match(search, /api\.searchTab\(/);
+  assert.match(search, /normalizeSearchTabTabs/);
+  assert.match(search, /normalizeSearchTabPage/);
+  assert.match(search, /mergeSearchTabPage/);
+  assert.match(search, /SearchTabCard/);
+  assert.match(search, /runLegacy/);
+  assert.match(search, /search-tab-tabs/);
   assert.match(search, /search-from-history|search-history|搜索历史/);
   const card = read('src/components/SearchResultCard.tsx');
   assert.match(card, /searchResultHref/);
   assert.match(card, /searchTypeLabel/);
   const ws = read('src/services/ws.ts');
   assert.match(ws, /call<SearchResult>\('search', t && t !== 'all' \? \{ query, page, type: t \} : \{ query, page \}\)/);
+  assert.match(ws, /call<SearchTabResult>\('searchTab'/);
 });
 
 test('页面接线：书评列表点赞 + 详情评论区 + 路由', () => {
@@ -595,7 +599,9 @@ test('页面接线：用户主页路由通用 /user/:userId，/me 重定向，�
   assert.match(page, /PROFILE_TABS\.map/);
   assert.match(page, /profile-shelf-chips/);
   assert.match(page, /ReviewCard/);
-  assert.match(page, /暂未开放/);
+  assert.match(page, /api\.userProfileTab\(/);
+  assert.match(page, /ProfileContentCard/);
+  assert.ok(!page.includes('暂未开放'), '创作/讨论已接真实 userProfileTab，不再出现暂未开放占位');
   // 旧慢聚合页的 4 并发加载逻辑已彻底移除
   assert.equal(existsSync(path.join(root, 'src/pages/Me/index.tsx')), false);
 });

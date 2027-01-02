@@ -16,6 +16,7 @@ const Home = lazy(() => import('./pages/Home'));
 const Search = lazy(() => import('./pages/Search'));
 const Categories = lazy(() => import('./pages/Categories'));
 const UserProfile = lazy(() => import('./pages/UserProfile'));
+const AuthorProfile = lazy(() => import('./pages/AuthorProfile'));
 const Bookshelf = lazy(() => import('./pages/Bookshelf'));
 const BookDetail = lazy(() => import('./pages/BookDetail'));
 const BookReviews = lazy(() => import('./pages/BookReviews'));
@@ -130,6 +131,7 @@ export default function App() {
           <Route path="/me" element={<Navigate to="/user" replace />} />
           <Route path="/user" element={<Page><UserProfile /></Page>} />
           <Route path="/user/:userId" element={<Page><UserProfile /></Page>} />
+          <Route path="/author/:userId" element={<Page><AuthorProfile /></Page>} />
           <Route path="/bookshelf" element={<Page><Bookshelf /></Page>} />
           {/* 历史已并入书架页，老链接与书签重定向过去 */}
           <Route path="/history" element={<Navigate to="/bookshelf?tab=history" replace />} />

@@ -39,6 +39,39 @@ interface NativeAPI {
   ): Promise<import('./types').UserReviewsResult>;
   /** 当前账号已同步/已订阅的圈子 */
   circleSync?(cursor?: string, count?: number): Promise<import('./types').CircleSyncResult>;
+  /** APP 7.5.1 分类搜索（综合/社区/短剧/漫剧/漫画/听书/书籍/买书/全文/用户） */
+  searchTab?(params: {
+    query: string;
+    tab?: string;
+    offset?: number;
+    passback?: string;
+    count?: number;
+  }): Promise<import('./types').SearchTabResult>;
+  /** 作者主页（资料 + 作品分页） */
+  authorProfile?(params: {
+    userId: string;
+    offset?: number;
+    count?: number;
+  }): Promise<import('./types').AuthorProfileResult>;
+  /** 用户主页内容 tab（reviews/creation/discussion/author） */
+  userProfileTab?(params: {
+    userId: string;
+    tab?: string;
+    cursor?: string;
+    count?: number;
+  }): Promise<import('./types').UserProfileTabResult>;
+  /** userProfileTab 的 creation 快捷别名 */
+  userCreation?(userId: string, cursor?: string, count?: number): Promise<import('./types').UserProfileTabResult>;
+  /** userProfileTab 的 discussion 快捷别名 */
+  userDiscussion?(userId: string, cursor?: string, count?: number): Promise<import('./types').UserProfileTabResult>;
+  /** 听书频道信息流（首次 offset=0；翻页需带上一页 cellId 等） */
+  audioFeed?(params: {
+    offset?: number;
+    cellId?: string;
+    planId?: string;
+    sessionId?: string;
+    algoType?: number;
+  }): Promise<import('./types').AudioFeedResult>;
   chapters(bookId: string): Promise<import('./types').Chapter[]>;
   chapterContent(itemId: string, force?: boolean, comicQuality?: import('./types').ComicQuality): Promise<import('./types').ChapterContent>;
   commentStats(itemId: string): Promise<Record<string, number>>;

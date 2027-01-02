@@ -6,6 +6,10 @@
  */
 import type { AppPaths, CacheResource, CacheStat, DeviceInfo, DeviceRegistration, UpdateInfo,
   Appearance,
+  AudioFeedResult,
+  AuthorProfileResult,
+  SearchTabResult,
+  UserProfileTabResult,
   AudioNarration,
   AudioTimepoint,
   AudioTone,
@@ -288,6 +292,16 @@ export const ws: NativeAPI = {
     const t = String(type || 'all');
     return call<SearchResult>('search', t && t !== 'all' ? { query, page, type: t } : { query, page });
   },
+  searchTab: (params) => {
+    const body: Record<string, unknown> = {
+      query: params.query,
+      tab: params.tab || 'all',
+      offset: Number.isFinite(Number(params.offset)) ? Math.max(0, Number(params.offset)) : 0,
+    };
+    if (params.passback) body.passback = params.passback;
+    if (params.count && params.count > 0) body.count = Math.floor(params.count);
+    return call<SearchTabResult>('searchTab', body);
+  },
   bookDetail: (bookId) => call<Book | null>('bookDetail', { bookId }),
   bookReviewSummary: (bookId) => call<BookReviewSummary>('bookReviewSummary', { bookId }),
   bookReviews: (bookId, sort: BookReviewSort = 'all', cursor = '', count = 20) =>
@@ -316,6 +330,33 @@ export const ws: NativeAPI = {
       cursor,
       count,
     }),
+  authorProfile: (params) =>
+    call<AuthorProfileResult>('authorProfile', {
+      userId: params.userId,
+      offset: Number.isFinite(Number(params.offset)) ? Math.max(0, Number(params.offset)) : 0,
+      count: params.count && params.count > 0 ? Math.floor(params.count) : 20,
+    }),
+  userProfileTab: (params) =>
+    call<UserProfileTabResult>('userProfileTab', {
+      userId: params.userId,
+      tab: params.tab || 'reviews',
+      cursor: params.cursor || '',
+      count: params.count && params.count > 0 ? Math.floor(params.count) : 20,
+    }),
+  userCreation: (userId, cursor = '', count = 20) =>
+    call<UserProfileTabResult>('userCreation', { userId, cursor, count }),
+  userDiscussion: (userId, cursor = '', count = 20) =>
+    call<UserProfileTabResult>('userDiscussion', { userId, cursor, count }),
+  audioFeed: (params) => {
+    const body: Record<string, unknown> = {
+      offset: Number.isFinite(Number(params.offset)) ? Math.max(0, Number(params.offset)) : 0,
+    };
+    if (params.cellId) body.cellId = params.cellId;
+    if (params.planId) body.planId = params.planId;
+    if (params.sessionId) body.sessionId = params.sessionId;
+    if (params.algoType) body.algoType = params.algoType;
+    return call<AudioFeedResult>('audioFeed', body);
+  },
   circleSync: (cursor = '', count = 20) =>
     call<CircleSyncResult>('circleSync', { cursor, count }),
   chapters: (bookId) => call<Chapter[]>('chapters', { bookId }),

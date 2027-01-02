@@ -243,6 +243,72 @@ export const userReviews = (
   count = 20,
 ): Promise<import('@/types').UserReviewsResult> =>
   api.userReviews?.(userId, cursor, count) ?? Promise.reject(new Error('当前服务端不支持用户点评'));
+/** APP 7.5.1 分类搜索（真接口 searchTab） */
+export const canSearchTab = typeof api.searchTab === 'function';
+export const searchTab = (params: {
+  query: string;
+  tab?: string;
+  offset?: number;
+  passback?: string;
+  count?: number;
+}): Promise<import('@/types').SearchTabResult> =>
+  api.searchTab?.(params) ?? Promise.reject(new Error('当前服务端不支持分类搜索'));
+/** 作者主页（authorProfile） */
+export const canAuthorProfile = typeof api.authorProfile === 'function';
+export const authorProfile = (params: {
+  userId: string;
+  offset?: number;
+  count?: number;
+}): Promise<import('@/types').AuthorProfileResult> =>
+  api.authorProfile?.(params) ?? Promise.reject(new Error('当前服务端不支持作者主页'));
+/** 用户主页内容 tab（userProfileTab + 两个快捷别名） */
+export const canUserProfileTab = typeof api.userProfileTab === 'function';
+export const userProfileTab = (params: {
+  userId: string;
+  tab?: import('@/types').UserProfileTabKey | string;
+  cursor?: string;
+  count?: number;
+}): Promise<import('@/types').UserProfileTabResult> => {
+  if (typeof api.userProfileTab === 'function') return api.userProfileTab(params);
+  const tab = String(params.tab || 'reviews');
+  if (tab === 'creation' && typeof api.userCreation === 'function') {
+    return api.userCreation(params.userId, params.cursor || '', params.count ?? 20);
+  }
+  if (tab === 'discussion' && typeof api.userDiscussion === 'function') {
+    return api.userDiscussion(params.userId, params.cursor || '', params.count ?? 20);
+  }
+  return Promise.reject(new Error('当前服务端不支持用户主页内容'));
+};
+export const userCreation = (
+  userId: string,
+  cursor = '',
+  count = 20,
+): Promise<import('@/types').UserProfileTabResult> =>
+  api.userCreation
+    ? api.userCreation(userId, cursor, count)
+    : typeof api.userProfileTab === 'function'
+      ? api.userProfileTab({ userId, tab: 'creation', cursor, count })
+      : Promise.reject(new Error('当前服务端不支持用户创作列表'));
+export const userDiscussion = (
+  userId: string,
+  cursor = '',
+  count = 20,
+): Promise<import('@/types').UserProfileTabResult> =>
+  api.userDiscussion
+    ? api.userDiscussion(userId, cursor, count)
+    : typeof api.userProfileTab === 'function'
+      ? api.userProfileTab({ userId, tab: 'discussion', cursor, count })
+      : Promise.reject(new Error('当前服务端不支持用户讨论列表'));
+/** 听书频道 feed（audioFeed） */
+export const canAudioFeed = typeof api.audioFeed === 'function';
+export const audioFeed = (params: {
+  offset?: number;
+  cellId?: string;
+  planId?: string;
+  sessionId?: string;
+  algoType?: number;
+} = {}): Promise<import('@/types').AudioFeedResult> =>
+  api.audioFeed?.(params) ?? Promise.reject(new Error('当前服务端不支持听书频道'));
 export const canCircleSync = typeof api.circleSync === 'function';
 export const circleSync = (
   cursor = '',

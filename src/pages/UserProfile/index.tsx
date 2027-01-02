@@ -5,6 +5,7 @@ import { App as AntApp } from 'antd';
 import ErrorRetry from '@/components/ErrorRetry';
 import InlineLoading from '@/components/InlineLoading';
 import NameAvatar from '@/components/NameAvatar';
+import ProfileContentCard from '@/components/ProfileContentCard';
 import ReviewCard from '@/components/ReviewCard';
 import SafeImage from '@/components/SafeImage';
 import * as api from '@/services/api';
@@ -30,7 +31,28 @@ import {
   profileStatText,
   type ProfileTabKey,
 } from '@/utils/userProfile';
-import type { BookReview, UserBookshelfItem, UserProfile } from '@/types';
+import {
+  PROFILE_CONTENT_PAGE_SIZE,
+  authorProfilePath,
+  filterProfileContentBySubTab,
+  mergeProfileContentPage,
+  normalizeUserProfileTabPage,
+  type NormalizedProfileSubTab,
+} from '@/utils/v75r3';
+import type {
+  BookReview,
+  ProfileContentItem,
+  UserBookshelfItem,
+  UserProfile,
+  UserProfileTabMeta,
+} from '@/types';
+
+type ContentTabKey = 'creation' | 'discussion' | 'author';
+type ActiveProfileTab = ProfileTabKey | ContentTabKey;
+
+function contentTabType(key: ContentTabKey): number {
+  return key === 'creation' ? 17 : key === 'discussion' ? 19 : 2;
+}
 
 /** 用户主页：本人 / 他人通用，首屏只并发 userProfile + userBookshelf 两个请求 */
 export default function UserProfilePage() {
@@ -46,7 +68,7 @@ export default function UserProfilePage() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileError, setProfileError] = useState('');
-  const [activeTab, setActiveTab] = useState<ProfileTabKey>('shelf');
+  const [activeTab, setActiveTab] = useState<ActiveProfileTab>('shelf');
 
   const [shelfItems, setShelfItems] = useState<UserBookshelfItem[]>([]);
   const [shelfFilters, setShelfFilters] = useState<{ name: string; count: number }[]>([]);
@@ -70,9 +92,25 @@ export default function UserProfilePage() {
   const [reviewsMoreError, setReviewsMoreError] = useState('');
   const [likePending, setLikePending] = useState<Set<string>>(() => new Set());
 
+  const [contentItems, setContentItems] = useState<ProfileContentItem[]>([]);
+  const [contentLoading, setContentLoading] = useState(false);
+  const [contentError, setContentError] = useState('');
+  const [contentMoreLoading, setContentMoreLoading] = useState(false);
+  const [contentMoreError, setContentMoreError] = useState('');
+  const [contentHasMore, setContentHasMore] = useState(false);
+  const [contentTotal, setContentTotal] = useState<number | null>(null);
+  const [contentSubTabs, setContentSubTabs] = useState<NormalizedProfileSubTab[]>([]);
+  const [contentMeta, setContentMeta] = useState<UserProfileTabMeta[]>([]);
+  const [activeSubTab, setActiveSubTab] = useState<NormalizedProfileSubTab | null>(null);
+
   const seqRef = useRef(0);
   const shelfSeqRef = useRef(0);
   const reviewsSeqRef = useRef(0);
+  const contentSeqRef = useRef(0);
+  const contentItemsRef = useRef<ProfileContentItem[]>([]);
+  const contentCursorRef = useRef('');
+  const contentTabRef = useRef<ContentTabKey | ''>('');
+  const contentLoadedTagRef = useRef<ContentTabKey | ''>('');
   const shelfRef = useRef<UserBookshelfItem[]>([]);
   const shelfCursorRef = useRef('');
   const shelfSelectedRef = useRef('');
@@ -141,14 +179,106 @@ export default function UserProfilePage() {
     setReviewsLoaded(false);
     setReviewsHasMore(false);
     setReviewsTotal(0);
+    contentLoadedTagRef.current = '';
+    contentTabRef.current = '';
+    contentItemsRef.current = [];
+    contentCursorRef.current = '';
+    setContentItems([]);
+    setContentSubTabs([]);
+    setContentMeta([]);
+    setActiveSubTab(null);
+    setContentHasMore(false);
+    setContentTotal(null);
+    setContentError('');
+    setContentMoreError('');
+    setContentLoading(false);
+    setContentMoreLoading(false);
     setActiveTab('shelf');
     void loadInitial();
     return () => {
       seqRef.current += 1;
       shelfSeqRef.current += 1;
       reviewsSeqRef.current += 1;
+      contentSeqRef.current += 1;
     };
   }, [loadInitial]);
+
+  // 创作 / 讨论 / 作者有话说：首次切到对应 tab 才懒加载真实数据
+  const loadContent = useCallback(async (tab: ContentTabKey) => {
+    const seq = ++contentSeqRef.current;
+    contentLoadedTagRef.current = tab;
+    contentTabRef.current = tab;
+    contentItemsRef.current = [];
+    contentCursorRef.current = '';
+    setContentItems([]);
+    setContentSubTabs([]);
+    setActiveSubTab(null);
+    setContentHasMore(false);
+    setContentTotal(null);
+    setContentMoreError('');
+    setContentMoreLoading(false);
+    setContentError('');
+    setContentLoading(true);
+    try {
+      const raw = await api.userProfileTab({
+        userId: targetId,
+        tab,
+        cursor: '',
+        count: PROFILE_CONTENT_PAGE_SIZE,
+      });
+      if (seq !== contentSeqRef.current) return;
+      const page = normalizeUserProfileTabPage(raw, tab);
+      contentItemsRef.current = page.items;
+      contentCursorRef.current = page.cursor;
+      setContentItems(page.items);
+      setContentHasMore(page.hasMore && page.cursor !== '');
+      setContentTotal(page.total);
+      setContentSubTabs(page.subTabs);
+      if (page.tabs.length > 0) setContentMeta(page.tabs);
+    } catch (err) {
+      if (seq === contentSeqRef.current) setContentError(humanizeError(err, '加载内容失败'));
+    } finally {
+      if (seq === contentSeqRef.current) setContentLoading(false);
+    }
+  }, [targetId]);
+
+  const loadMoreContent = useCallback(async () => {
+    const tab = contentTabRef.current;
+    const requestCursor = contentCursorRef.current;
+    if (!tab || contentLoading || contentMoreLoading || !contentHasMore || !requestCursor) return;
+    const seq = ++contentSeqRef.current;
+    setContentMoreLoading(true);
+    setContentMoreError('');
+    try {
+      const raw = await api.userProfileTab({
+        userId: targetId,
+        tab,
+        cursor: requestCursor,
+        count: PROFILE_CONTENT_PAGE_SIZE,
+      });
+      if (seq !== contentSeqRef.current) return;
+      const merged = mergeProfileContentPage(contentItemsRef.current, raw, requestCursor, tab);
+      contentItemsRef.current = merged.items;
+      contentCursorRef.current = merged.cursor;
+      setContentItems(merged.items);
+      setContentHasMore(merged.hasMore && merged.cursor !== '' && merged.cursor !== requestCursor);
+      if (merged.total !== null) setContentTotal(merged.total);
+    } catch (err) {
+      if (seq === contentSeqRef.current) setContentMoreError(humanizeError(err, '加载更多失败'));
+    } finally {
+      if (seq === contentSeqRef.current) setContentMoreLoading(false);
+    }
+  }, [contentHasMore, contentLoading, contentMoreLoading, targetId]);
+
+  useEffect(() => {
+    if (activeTab !== 'creation' && activeTab !== 'discussion' && activeTab !== 'author') return;
+    if (contentLoadedTagRef.current === activeTab) return;
+    void loadContent(activeTab);
+  }, [activeTab, loadContent]);
+
+  useEffect(() => () => {
+    contentSeqRef.current += 1;
+  }, []);
 
   // 切换书架分类 chip：单独拉一次该分类的书架
   const selectShelfFilter = useCallback(async (tabName: string) => {
@@ -313,6 +443,28 @@ export default function UserProfilePage() {
     return chips;
   }, [shelfFilters, shelfAllTotal]);
 
+  const showAuthorTab = profile?.isAuthor === true || contentMeta.some((meta) => meta.tabType === 2);
+  const authorTabLabel = contentMeta.find((meta) => meta.tabType === 2)?.name?.trim() || '作者有话说';
+  const contentTabLabel = (key: ContentTabKey, fallback: string) => {
+    const meta = contentMeta.find((item) => item.tabType === contentTabType(key));
+    return meta?.name?.trim() || fallback;
+  };
+  const contentTabCount = (key: ContentTabKey): number | null => {
+    const meta = contentMeta.find((item) => item.tabType === contentTabType(key));
+    if (typeof meta?.total === 'number') return meta.total;
+    if (activeTab === key && contentTotal !== null) return contentTotal;
+    return null;
+  };
+  const visibleContentItems = useMemo(
+    () => filterProfileContentBySubTab(contentItems, activeSubTab),
+    [contentItems, activeSubTab],
+  );
+  const contentTabTitle = activeTab === 'creation'
+    ? contentTabLabel('creation', '创作')
+    : activeTab === 'discussion'
+      ? contentTabLabel('discussion', '讨论')
+      : contentTabLabel('author', authorTabLabel);
+
   return (
     <div className="discover-page profile-page">
       <div className="profile-topbar">
@@ -367,7 +519,18 @@ export default function UserProfilePage() {
                 <div className="profile-name-row">
                   <h1 className="profile-name">{profile.nickname}</h1>
                   {profile.isVip && <span className="vip-badge">VIP</span>}
-                  {profile.isAuthor && <span className="profile-badge author">作者</span>}
+                  {profile.isAuthor && (profile.userId || targetId ? (
+                    <button
+                      type="button"
+                      className="profile-badge author profile-author-entry"
+                      title="查看作者主页"
+                      onClick={() => nav(authorProfilePath(profile.userId || targetId))}
+                    >
+                      作者
+                    </button>
+                  ) : (
+                    <span className="profile-badge author">作者</span>
+                  ))}
                   {profile.isOfficialCert && <span className="profile-badge official">官方认证</span>}
                 </div>
                 {profile.userId && <span className="profile-uid">ID {profile.userId}</span>}
@@ -422,9 +585,28 @@ export default function UserProfilePage() {
                   {tab.key === 'reviews' && reviewsLoaded && reviewsTotal > 0 && (
                     <span className="tab-count">{reviewsTotal}</span>
                   )}
+                  {(tab.key === 'creation' || tab.key === 'discussion')
+                    && (contentTabCount(tab.key) ?? 0) > 0 && (
+                      <span className="tab-count">{contentTabCount(tab.key)}</span>
+                    )}
                 </button>
               );
             })}
+            {showAuthorTab && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'author'}
+                className={`category-tab${activeTab === 'author' ? ' active' : ''}`}
+                data-profile-tab="author"
+                onClick={() => setActiveTab('author')}
+              >
+                {authorTabLabel}
+                {(contentTabCount('author') ?? 0) > 0 && (
+                  <span className="tab-count">{contentTabCount('author')}</span>
+                )}
+              </button>
+            )}
           </div>
 
           {activeTab === 'shelf' && (
@@ -572,21 +754,81 @@ export default function UserProfilePage() {
             </section>
           )}
 
-          {activeTab === 'creation' && (
-            <section className="profile-tab-panel profile-unavailable-panel" aria-label="创作">
-              <div className="empty-state profile-empty">
-                <p>创作内容暂未开放</p>
-                <p className="empty-sub">后端暂未提供该用户的创作列表接口</p>
-              </div>
-            </section>
-          )}
+          {(activeTab === 'creation' || activeTab === 'discussion' || activeTab === 'author') && (
+            <section
+              className={`profile-tab-panel profile-content-panel profile-content-panel-${activeTab}`}
+              data-content-tab={activeTab}
+              aria-label={contentTabTitle}
+            >
+              {contentSubTabs.length > 1 && (
+                <div className="profile-content-chips" role="tablist" aria-label={`${contentTabTitle}分类`}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSubTab === null}
+                    className={`profile-chip${activeSubTab === null ? ' active' : ''}`}
+                    onClick={() => setActiveSubTab(null)}
+                  >
+                    全部
+                  </button>
+                  {contentSubTabs.map((sub, index) => {
+                    const active = activeSubTab !== null
+                      && activeSubTab.name === sub.name
+                      && activeSubTab.tabType === sub.tabType;
+                    return (
+                      <button
+                        key={`${sub.name}-${sub.tabType ?? index}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        className={`profile-chip${active ? ' active' : ''}`}
+                        data-sub-tab={sub.name}
+                        onClick={() => setActiveSubTab(active ? null : sub)}
+                      >
+                        {sub.name}
+                        {(sub.total ?? 0) > 0 && <span className="profile-chip-count">{sub.total}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
-          {activeTab === 'discussion' && (
-            <section className="profile-tab-panel profile-unavailable-panel" aria-label="讨论">
-              <div className="empty-state profile-empty">
-                <p>讨论内容暂未开放</p>
-                <p className="empty-sub">后端暂未提供该用户的讨论列表接口</p>
-              </div>
+              {contentLoading ? (
+                <div className="profile-panel-loading">
+                  <InlineLoading text={`正在加载${contentTabTitle}`} />
+                </div>
+              ) : contentError ? (
+                <ErrorRetry message={contentError} onRetry={() => void loadContent(activeTab)} />
+              ) : visibleContentItems.length === 0 ? (
+                <div className="empty-state profile-empty" data-empty-content={activeTab}>
+                  <p>暂无内容</p>
+                  <p className="empty-sub">TA 还没有发布{contentTabTitle}</p>
+                </div>
+              ) : (
+                <>
+                  <div className="profile-content-list">
+                    {visibleContentItems.map((item) => (
+                      <ProfileContentCard key={`${item.type}:${item.id}`} item={item} tab={activeTab} />
+                    ))}
+                  </div>
+                  <div className="reviews-footer">
+                    {contentMoreError && (
+                      <ErrorRetry compact message={contentMoreError} onRetry={() => void loadMoreContent()} />
+                    )}
+                    {contentMoreLoading ? (
+                      <InlineLoading inline text="正在加载更多" />
+                    ) : contentHasMore ? (
+                      <button type="button" className="discover-more-btn" onClick={() => void loadMoreContent()}>
+                        加载更多
+                      </button>
+                    ) : (
+                      <span className="discover-end">
+                        没有更多了{contentTotal !== null && contentTotal > 0 ? ` · 共 ${contentTotal} 条` : ''}
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
             </section>
           )}
         </>

@@ -567,6 +567,7 @@ export default function BookDetail() {
     reviewCountOf(reviewSummary) ?? (typeof book.scoreCount === 'number' ? book.scoreCount : null);
   const reviewCountText = formatReviewCount(reviewCount);
   const hasHeaderReview = Boolean(summaryScore || reviewCountText);
+  const reviewDistNote = typeof reviewSummary?.distNote === 'string' ? reviewSummary.distNote.trim() : '';
 
   return (
     <div ref={contentRef}>
@@ -620,6 +621,14 @@ export default function BookDetail() {
                 <span className="detail-stat detail-stat-review-count">{reviewCountText}</span>
               )}
             </div>
+          )}
+          {reviewDistNote && (
+            <p
+              className="detail-score-note reviews-dist-note"
+              data-dist-available={reviewSummary?.distAvailable === true ? 'true' : 'false'}
+            >
+              {reviewDistNote}
+            </p>
           )}
           <p className="detail-desc">{book.description}</p>
           <div className="detail-actions">

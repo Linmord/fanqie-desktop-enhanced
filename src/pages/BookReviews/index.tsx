@@ -15,7 +15,6 @@ import {
 import {
   DEFAULT_REVIEW_SORT,
   REVIEW_PAGE_SIZE,
-  REVIEW_SORT_TABS,
   calcReviewDist,
   formatReviewCount,
   mergeReviewPage,
@@ -23,6 +22,7 @@ import {
   normalizeReviewSort,
   pickReviewScore,
   reviewCountOf,
+  reviewSortTabs,
   type BookReview,
   type BookReviewSort,
   type BookReviewSummary,
@@ -171,6 +171,8 @@ export default function BookReviews() {
   const count = reviewCountOf(summary) ?? (typeof book?.scoreCount === 'number' ? book.scoreCount : null);
   const countText = formatReviewCount(count);
   const distRows = calcReviewDist(summary?.dist, summary?.distAvailable);
+  const sortTabs = reviewSortTabs(summary);
+  const distNote = typeof summary?.distNote === 'string' ? summary.distNote.trim() : '';
   const title = headerLoading ? '书评' : (book?.title || '书评');
 
   return (
@@ -196,6 +198,12 @@ export default function BookReviews() {
         )}
       </header>
 
+      {!distRows && distNote && (
+        <p className="reviews-dist-note" data-dist-available={summary?.distAvailable === true ? 'true' : 'false'}>
+          {distNote}
+        </p>
+      )}
+
       {distRows && (
         <section className="reviews-dist" aria-label="评分分布">
           {distRows.map((row) => (
@@ -211,13 +219,14 @@ export default function BookReviews() {
       )}
 
       <div className="category-tabs reviews-sort-tabs" role="tablist" aria-label="书评排序">
-        {REVIEW_SORT_TABS.map((tab) => {
+        {sortTabs.map((tab) => {
           const active = normalizeReviewSort(sort) === tab.key;
           return (
             <button
               key={tab.key}
               type="button"
               role="tab"
+              data-review-sort={tab.key}
               aria-selected={active}
               className={`category-tab${active ? ' active' : ''}`}
               onClick={() => {

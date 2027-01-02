@@ -17,9 +17,40 @@ export const DEFAULT_REVIEW_SORT: BookReviewSort = 'all';
 export const REVIEW_PAGE_SIZE = 20;
 
 export function normalizeReviewSort(value: unknown): BookReviewSort {
-  return value === 'latest' || value === 'likes' || value === 'long' || value === 'all'
-    ? value
-    : DEFAULT_REVIEW_SORT;
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (raw === 'latest' || raw === '3' || raw === 'new' || raw === '最新') return 'latest';
+  if (raw === 'likes' || raw === 'likes_desc' || raw === 'hot' || raw === '最多赞' || raw === '最多点赞') return 'likes';
+  if (raw === 'long' || raw === 'long_review' || raw === '长评') return 'long';
+  if (raw === 'all' || raw === '0' || raw === '全部') return 'all';
+  return DEFAULT_REVIEW_SORT;
+}
+
+/**
+ * 排序 tab：优先使用 bookReviewSummary.sorts（真实上游元数据），
+ * 仅在已知 key 上过滤；缺失/无效时回退本地四项。
+ */
+export function reviewSortTabs(summary: unknown): { key: BookReviewSort; label: string }[] {
+  if (summary && typeof summary === 'object') {
+    const rawSorts = (summary as { sorts?: unknown }).sorts;
+    if (Array.isArray(rawSorts)) {
+      const out: { key: BookReviewSort; label: string }[] = [];
+      const seen = new Set<BookReviewSort>();
+      for (const raw of rawSorts) {
+        if (!raw || typeof raw !== 'object') continue;
+        const src = raw as { key?: unknown; name?: unknown };
+        const rawKey = String(src.key ?? '').trim().toLowerCase();
+        if (rawKey !== 'all' && rawKey !== 'latest' && rawKey !== 'likes' && rawKey !== 'long') continue;
+        const key = rawKey as BookReviewSort;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const fallbackLabel = REVIEW_SORT_TABS.find((tab) => tab.key === key)?.label || key;
+        const label = typeof src.name === 'string' && src.name.trim() ? src.name.trim() : fallbackLabel;
+        out.push({ key, label });
+      }
+      if (out.length > 0) return out;
+    }
+  }
+  return REVIEW_SORT_TABS.map((tab) => ({ ...tab }));
 }
 
 function toCount(value: unknown): number | null {
@@ -149,6 +180,25 @@ export function normalizeReviewSummary(raw: unknown): BookReviewSummary | null {
     out.distAvailable = true;
     hasData = true;
   }
+  if (Array.isArray(src.sorts)) {
+    const sorts: { key: string; name: string }[] = [];
+    for (const raw of src.sorts) {
+      if (!raw || typeof raw !== 'object') continue;
+      const item = raw as { key?: unknown; name?: unknown };
+      const key = typeof item.key === 'string' ? item.key.trim() : '';
+      const name = typeof item.name === 'string' ? item.name.trim() : '';
+      if (!key || !name) continue;
+      sorts.push({ key, name });
+    }
+    if (sorts.length > 0) {
+      out.sorts = sorts;
+      hasData = true;
+    }
+  }
+  if (typeof src.distNote === 'string' && src.distNote.trim()) {
+    out.distNote = src.distNote.trim();
+    hasData = true;
+  }
   if (!hasData) return null;
   if (!out.dist) out.distAvailable = false;
   return out;
@@ -196,7 +246,7 @@ export function formatReviewCount(count: unknown): string {
   return n !== null && n > 0 ? `${n} 人点评` : '';
 }
 
-function normalizeReviewItem(raw: unknown): BookReview | null {
+export function normalizeReviewItem(raw: unknown): BookReview | null {
   if (!raw || typeof raw !== 'object') return null;
   const src = raw as Record<string, unknown>;
   const id =
@@ -239,6 +289,19 @@ function normalizeReviewItem(raw: unknown): BookReview | null {
   if (replyCount !== null) item.replyCount = replyCount;
   const stars = toOptionalNumber(src.stars);
   if (stars !== undefined) item.stars = stars;
+  const userId = typeof src.userId === 'string' ? src.userId.trim() : '';
+  if (userId) item.userId = userId;
+  if (item.user && userId && !item.user.userId) item.user = { ...item.user, userId };
+  const serviceId = toOptionalNumber(src.serviceId);
+  if (serviceId !== undefined) item.serviceId = serviceId;
+  const bookId = typeof src.bookId === 'string' ? src.bookId.trim() : '';
+  if (bookId) item.bookId = bookId;
+  const rating = toOptionalNumber(src.rating);
+  if (rating !== undefined) item.rating = rating;
+  for (const key of ['bookTitle', 'bookAuthor', 'bookCover'] as const) {
+    const value = typeof src[key] === 'string' ? (src[key] as string).trim() : '';
+    if (value) item[key] = value;
+  }
   return item;
 }
 

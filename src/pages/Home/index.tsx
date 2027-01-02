@@ -1,14 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import * as api from '@/services/api';
 import InlineLoading from '@/components/InlineLoading';
 import BookBadges from '@/components/BookBadges';
 import AudioRankSection from './AudioRankSection';
 import PlazaSection from './PlazaSection';
-import type { Book, RankBoardMeta } from '@/types';
+import type { Book, RankBoardItem, RankBoardMeta } from '@/types';
 import { humanizeError } from '@/utils/toast';
 import { imageSrc } from '@/utils/image';
 import { isHomeRankTabBoard } from '@/utils/audioZone';
+import { formatCountText } from '@/utils/searchTypes';
+import {
+  groupRankBoards,
+  normalizeRankItem,
+  rankBoardGroupKey,
+  rankItemCover,
+  rankItemHref,
+  rankItemKind,
+  rankItemTags,
+  rankItemTitle,
+  type RankBoardGroupKey,
+} from '@/utils/v75r3';
 
 // 每个榜的当前批次存在本地，刷新页面时原样恢复，不再重新请求
 const BOARD_CACHE_KEY = 'fanqie.board.v4.';
@@ -23,20 +35,32 @@ function readCountText(n?: number): string {
   return `${n} 人在读`;
 }
 
-type BoardData = { books: Book[]; desc: string };
-type BoardCache = { round: number; books: Book[]; desc: string };
+type BoardData = { books: RankBoardItem[]; desc: string };
+type BoardCache = { round: number; books: RankBoardItem[]; desc: string };
+
+function normalizeRankBooks(raw: unknown): RankBoardItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RankBoardItem[] = [];
+  for (const entry of raw) {
+    const item = normalizeRankItem(entry);
+    if (item) out.push(item);
+  }
+  return out;
+}
 
 function readBoardCache(id: string): BoardCache | null {
   try {
     const raw = JSON.parse(localStorage.getItem(BOARD_CACHE_KEY + id) || 'null');
     if (!raw || !Array.isArray(raw.books) || raw.books.length === 0) return null;
-    return { round: Number(raw.round) || 0, books: raw.books, desc: String(raw.desc || '') };
+    const books = normalizeRankBooks(raw.books);
+    if (books.length === 0) return null;
+    return { round: Number(raw.round) || 0, books, desc: String(raw.desc || '') };
   } catch {
     return null;
   }
 }
 
-function writeBoardCache(id: string, round: number, books: Book[], desc: string) {
+function writeBoardCache(id: string, round: number, books: RankBoardItem[], desc: string) {
   try {
     localStorage.setItem(
       BOARD_CACHE_KEY + id,
@@ -76,6 +100,7 @@ export default function Home() {
   const [boardsError, setBoardsError] = useState('');
   const [boardsRetryKey, setBoardsRetryKey] = useState(0);
   const [boardRetryTick, setBoardRetryTick] = useState(0);
+  const [groupOverride, setGroupOverride] = useState<RankBoardGroupKey | null>(null);
   const inflight = useRef<Set<string>>(new Set());
   const openSeqRef = useRef(0);
 
@@ -170,8 +195,9 @@ export default function Home() {
       .then((res) => {
         if (cancelled) return;
         const desc = res.desc || board?.desc || '';
-        setStore((s) => ({ ...s, [key]: { books: res.books, desc } }));
-        writeBoardCache(active, round, res.books, desc);
+        const books = normalizeRankBooks(res.books);
+        setStore((s) => ({ ...s, [key]: { books, desc } }));
+        writeBoardCache(active, round, books, desc);
         setErrors((current) => {
           if (!(key in current)) return current;
           const next = { ...current };
@@ -211,6 +237,28 @@ export default function Home() {
 
   // 榜单 tab：random 是换一批的兜底通道；听书榜在上方「听书榜」区块单独呈现，不重复出 tab
   const tabs = boards.filter((b) => isHomeRankTabBoard(b.id));
+  const groups = useMemo(() => groupRankBoards(tabs), [tabs]);
+  const activeGroupKey = useMemo<RankBoardGroupKey>(() => {
+    const found = groups.find((g) => g.boards.some((b) => b.id === active));
+    return found?.key || groups[0]?.key || 'classic';
+  }, [groups, active]);
+  const currentGroupKey: RankBoardGroupKey =
+    groupOverride && groups.some((g) => g.key === groupOverride) ? groupOverride : activeGroupKey;
+  const currentGroup = groups.find((g) => g.key === currentGroupKey) || groups[0];
+  const currentGroupBoards = currentGroup?.boards || [];
+  const activeGroup = rankBoardGroupKey(board ?? { id: active, group: '' });
+
+  const selectGroup = useCallback((nextKey: RankBoardGroupKey) => {
+    setGroupOverride(nextKey);
+    const target = groups.find((g) => g.key === nextKey);
+    const first = target?.boards[0];
+    if (first && first.id !== active && isHomeRankTabBoard(first.id)) setActive(first.id);
+  }, [groups, active]);
+
+  const selectBoard = useCallback((id: string, groupKey: RankBoardGroupKey) => {
+    setGroupOverride(groupKey);
+    setActive(id);
+  }, []);
 
   // 换一批：只把当前榜的批次加一，触发上面那个 effect 重新拉一次
   const refresh = useCallback(() => {
@@ -219,8 +267,18 @@ export default function Home() {
 
   const refreshing = !!loadingSet[key];
   const desc = visibleData?.desc || board?.desc || '';
-  // 短剧榜里的是剧不是书：卡片点开是播放页，标题也不该叫「发现好书」
   const isDrama = active === 'drama';
+  // 短剧/漫剧榜里的是剧不是书：卡片点开是播放页，标题也不该叫「发现好书」
+  const isVideoBoard = isDrama || activeGroup === 'drama' || activeGroup === 'manju';
+  const heroTitle = activeGroup === 'drama' || isDrama
+    ? '刷会儿短剧'
+    : activeGroup === 'manju'
+      ? '刷会儿漫剧'
+      : activeGroup === 'audio'
+        ? '听书精选'
+        : activeGroup === 'short'
+          ? '短篇精选'
+          : '发现好书';
   // 番茄听书榜是按实时听书热度排的固定榜单，不给「换一批」
   const canRefresh = active !== 'audio_hot';
 
@@ -228,7 +286,7 @@ export default function Home() {
     <div className="rank-page">
       <header className="rank-hero">
         <div className="rank-hero-text">
-          <h1 className="rank-title">{isDrama ? '刷会儿短剧' : '发现好书'}</h1>
+          <h1 className="rank-title">{heroTitle}</h1>
           <p className="rank-sub">{desc || '\u00a0'}</p>
         </div>
         {canRefresh && (
@@ -265,12 +323,31 @@ export default function Home() {
         )
       ) : (
         <>
-          <nav className="rank-tabs">
-            {tabs.map((b) => (
+          {groups.length > 1 && (
+            <div className="rank-groups" role="tablist" aria-label="榜单分类">
+              {groups.map((g) => (
+                <button
+                  key={g.key}
+                  type="button"
+                  className={`rank-group-chip${currentGroupKey === g.key ? ' active' : ''}`}
+                  data-rank-group={g.key}
+                  onClick={() => selectGroup(g.key)}
+                >
+                  {g.label}
+                  <span className="rank-group-count">{g.boards.length}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <nav className="rank-tabs" aria-label="榜单列表">
+            {currentGroupBoards.map((b) => (
               <button
                 key={b.id}
+                type="button"
                 className={`rank-tab${active === b.id ? ' active' : ''}`}
-                onClick={() => setActive(b.id)}
+                data-rank-id={b.id}
+                onClick={() => selectBoard(b.id, currentGroupKey)}
               >
                 {b.name}
               </button>
@@ -306,52 +383,121 @@ export default function Home() {
             </div>
           ) : visibleData.books.length === 0 ? (
             <div className="empty-state">
-              <p>{isDrama ? '暂时没拉到短剧，过会儿换个再试' : '这个榜单暂时没有数据，请稍后再试'}</p>
+              <p>{isVideoBoard ? '暂时没拉到短剧或漫剧，过会儿换个再试' : '这个榜单暂时没有数据，请稍后再试'}</p>
             </div>
           ) : (
             // key 跟着批次走，换一批时整块重挂一次，触发淡入动画
             <div className="rank-grid board-fade" key={fadeKey} aria-busy={refreshing || undefined}>
               {visibleData.books.map((b, i) => {
-                // 短剧卡片显示集数 + 热度，点开是播放页而不是书详情
-                const meta = (active === 'audio_hot' ? b.rankScore : '') || (b.drama
-                  ? [b.episodeCount ? `${b.episodeCount} 集` : '', readCountText(b.readCount)].filter(Boolean).join(' · ')
+                const kind = rankItemKind(b);
+                const title = rankItemTitle(b) || '未命名';
+                const cover = rankItemCover(b);
+                const href = rankItemHref(b);
+                const tags = rankItemTags(b);
+
+                if (kind === 'author') {
+                  const authorId = b.authorId || b.id;
+                  return (
+                    <article
+                      key={`author:${authorId}:${i}`}
+                      className="rank-item rank-item-author"
+                      data-rank-kind="author"
+                      title={title}
+                      onClick={() => nav(`/author/${encodeURIComponent(authorId)}`)}
+                    >
+                      <div className="rank-cover rank-author-cover">
+                        {cover ? (
+                          <img
+                            src={imageSrc(cover) || undefined}
+                            alt={title}
+                            loading="lazy"
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).style.visibility = 'hidden';
+                            }}
+                          />
+                        ) : (
+                          <span className="rank-author-fallback" aria-hidden>
+                            {(title || '作').slice(0, 1)}
+                          </span>
+                        )}
+                        {active !== 'comic' && (
+                          <span className={`rank-no${i < 3 ? ' hot' : ''}`}>{i + 1}</span>
+                        )}
+                      </div>
+                      <h3 className="rank-name">{title}</h3>
+                      {b.bookTitle && <p className="rank-meta rank-author-work">代表作《{b.bookTitle}》</p>}
+                      {tags.length > 0 && (
+                        <p className="rank-tags">
+                          {tags.slice(0, 3).map((tag) => (
+                            <span className="rank-tag" key={tag}>{tag}</span>
+                          ))}
+                        </p>
+                      )}
+                    </article>
+                  );
+                }
+
+                const isVideo = kind === 'drama' || kind === 'manju';
+                // 短剧/漫剧卡片显示集数 + 热度 + 评分，点开是播放页而不是书详情
+                const meta = (active === 'audio_hot' ? b.rankScore : '') || (isVideo || b.drama
+                  ? [
+                      b.episodeCount ? `${b.episodeCount} 集` : '',
+                      typeof b.playCount === 'number' && b.playCount > 0
+                        ? `${formatCountText(b.playCount)}播放`
+                        : (isVideo ? readCountText(b.readCount) : ''),
+                      b.score ? `评分 ${b.score}` : '',
+                    ].filter(Boolean).join(' · ')
                   : readCountText(b.readCount));
-                const href = b.drama && b.seriesId ? `/drama/${b.seriesId}` : `/book/${b.id}`;
+                const authorLine = b.author || '';
                 return (
                   <article
-                    key={b.id}
-                    className="rank-item"
+                    key={`${kind}:${b.id || title}:${i}`}
+                    className={`rank-item rank-item-${kind}`}
+                    data-rank-kind={kind}
                     onClick={() => {
                       ++openSeqRef.current;
-                      if (b.drama && b.seriesId) nav(href);
-                      else openBook(b);
+                      if (isVideo) nav(href);
+                      else openBook({ ...b, title, cover });
                     }}
-                    title={b.title}
+                    title={title}
                   >
                     <div className="rank-cover">
-                      <img
-                        src={imageSrc(b.cover) || undefined}
-                        alt={b.title}
-                        loading="lazy"
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).style.visibility = 'hidden';
-                        }}
-                      />
-                      <BookBadges book={b} className="rank-badges" />
+                      {cover ? (
+                        <img
+                          src={imageSrc(cover) || undefined}
+                          alt={title}
+                          loading="lazy"
+                          onError={(e) => {
+                            (e.target as HTMLImageElement).style.visibility = 'hidden';
+                          }}
+                        />
+                      ) : (
+                        <span className="rank-cover-fallback" aria-hidden>
+                          {(title || '书').slice(0, 1)}
+                        </span>
+                      )}
+                      {!isVideo && <BookBadges book={b} className="rank-badges" />}
                       {active !== 'comic' && (
                         <span className={`rank-no${i < 3 ? ' hot' : ''}`}>{i + 1}</span>
                       )}
                     </div>
-                    <h3 className="rank-name">{b.title}</h3>
+                    <h3 className="rank-name">{title}</h3>
                     <p className="rank-meta">
-                      <span className="rank-author">{b.author}</span>
+                      {authorLine && <span className="rank-author">{authorLine}</span>}
                       {meta && (
                         <>
-                          <i className="rank-dot" />
+                          {authorLine && <i className="rank-dot" />}
                           <span>{meta}</span>
                         </>
                       )}
                     </p>
+                    {isVideo && tags.length > 0 && (
+                      <p className="rank-tags">
+                        {tags.slice(0, 3).map((tag) => (
+                          <span className="rank-tag" key={tag}>{tag}</span>
+                        ))}
+                      </p>
+                    )}
                   </article>
                 );
               })}
