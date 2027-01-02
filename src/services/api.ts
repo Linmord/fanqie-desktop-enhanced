@@ -134,7 +134,11 @@ const fallback: NativeAPI = {
 // 后端只有 Go 写的 fanqie-server 一个；没有 WebSocket 的环境（如静态预览）退回空实现
 const api = typeof WebSocket === 'undefined' ? fallback : ws;
 
-export const search = api.search.bind(api);
+export const search = (
+  query: string,
+  page = 0,
+  type: import('@/types').SearchTabType = 'all',
+): Promise<import('@/types').SearchResult> => api.search(query, page, type);
 export const bookDetail = api.bookDetail.bind(api);
 export const chapters = api.chapters.bind(api);
 export const chapterContent = api.chapterContent.bind(api);
@@ -193,6 +197,124 @@ export const audioCacheClear = (
     : Promise.reject(new Error('当前客户端不支持按书清理听书缓存'));
 export const commentEmojis = api.commentEmojis.bind(api);
 export const categories = api.categories.bind(api);
+
+// 书籍评分摘要与书评列表（只读）：旧服务端/旧静态预览没有这两个方法时拒绝，由页面优雅降级
+export const canBookReviews = typeof api.bookReviewSummary === 'function' && typeof api.bookReviews === 'function';
+export const bookReviewSummary = (
+  bookId: string,
+): Promise<import('@/types').BookReviewSummary> =>
+  api.bookReviewSummary?.(bookId) ?? Promise.reject(new Error('当前服务端不支持书评'));
+export const bookReviews = (
+  bookId: string,
+  sort: import('@/types').BookReviewSort = 'all',
+  cursor = '',
+  count = 20,
+): Promise<import('@/types').BookReviewsResult> =>
+  api.bookReviews?.(bookId, sort, cursor, count) ?? Promise.reject(new Error('当前服务端不支持书评'));
+export const canBookReviewLike = typeof api.bookReviewLike === 'function';
+export const bookReviewLike = (
+  bookId: string,
+  reviewId: string,
+  liked: boolean,
+): Promise<import('@/types').BookReviewLikeResult> =>
+  api.bookReviewLike?.(bookId, reviewId, liked) ?? Promise.reject(new Error('当前服务端不支持书评点赞'));
+export const bookReviewReplies = (
+  reviewId: string,
+  cursor = '',
+  count = 20,
+  bookId = '',
+): Promise<import('@/types').BookReviewRepliesResult> =>
+  api.bookReviewReplies?.(reviewId, cursor, count, bookId) ??
+  Promise.reject(new Error('当前服务端不支持书评回复'));
+export const canUserProfile = typeof api.userProfile === 'function';
+export const userProfile = (userId = ''): Promise<import('@/types').UserProfile> =>
+  api.userProfile?.(userId) ?? Promise.reject(new Error('当前服务端不支持用户主页'));
+export const userBookshelf = (
+  userId = '',
+  cursor = '',
+  count = 20,
+  tabName = '',
+): Promise<import('@/types').UserBookshelfResult> =>
+  api.userBookshelf?.(userId, cursor, count, tabName) ??
+  Promise.reject(new Error('当前服务端不支持用户书架'));
+export const userReviews = (
+  userId = '',
+  cursor = '',
+  count = 20,
+): Promise<import('@/types').UserReviewsResult> =>
+  api.userReviews?.(userId, cursor, count) ?? Promise.reject(new Error('当前服务端不支持用户点评'));
+/** APP 7.5.1 分类搜索（真接口 searchTab） */
+export const canSearchTab = typeof api.searchTab === 'function';
+export const searchTab = (params: {
+  query: string;
+  tab?: string;
+  offset?: number;
+  passback?: string;
+  count?: number;
+}): Promise<import('@/types').SearchTabResult> =>
+  api.searchTab?.(params) ?? Promise.reject(new Error('当前服务端不支持分类搜索'));
+/** 作者主页（authorProfile） */
+export const canAuthorProfile = typeof api.authorProfile === 'function';
+export const authorProfile = (params: {
+  userId: string;
+  offset?: number;
+  count?: number;
+}): Promise<import('@/types').AuthorProfileResult> =>
+  api.authorProfile?.(params) ?? Promise.reject(new Error('当前服务端不支持作者主页'));
+/** 用户主页内容 tab（userProfileTab + 两个快捷别名） */
+export const canUserProfileTab = typeof api.userProfileTab === 'function';
+export const userProfileTab = (params: {
+  userId: string;
+  tab?: import('@/types').UserProfileTabKey | string;
+  cursor?: string;
+  count?: number;
+}): Promise<import('@/types').UserProfileTabResult> => {
+  if (typeof api.userProfileTab === 'function') return api.userProfileTab(params);
+  const tab = String(params.tab || 'reviews');
+  if (tab === 'creation' && typeof api.userCreation === 'function') {
+    return api.userCreation(params.userId, params.cursor || '', params.count ?? 20);
+  }
+  if (tab === 'discussion' && typeof api.userDiscussion === 'function') {
+    return api.userDiscussion(params.userId, params.cursor || '', params.count ?? 20);
+  }
+  return Promise.reject(new Error('当前服务端不支持用户主页内容'));
+};
+export const userCreation = (
+  userId: string,
+  cursor = '',
+  count = 20,
+): Promise<import('@/types').UserProfileTabResult> =>
+  api.userCreation
+    ? api.userCreation(userId, cursor, count)
+    : typeof api.userProfileTab === 'function'
+      ? api.userProfileTab({ userId, tab: 'creation', cursor, count })
+      : Promise.reject(new Error('当前服务端不支持用户创作列表'));
+export const userDiscussion = (
+  userId: string,
+  cursor = '',
+  count = 20,
+): Promise<import('@/types').UserProfileTabResult> =>
+  api.userDiscussion
+    ? api.userDiscussion(userId, cursor, count)
+    : typeof api.userProfileTab === 'function'
+      ? api.userProfileTab({ userId, tab: 'discussion', cursor, count })
+      : Promise.reject(new Error('当前服务端不支持用户讨论列表'));
+/** 听书频道 feed（audioFeed） */
+export const canAudioFeed = typeof api.audioFeed === 'function';
+export const audioFeed = (params: {
+  offset?: number;
+  cellId?: string;
+  planId?: string;
+  sessionId?: string;
+  algoType?: number;
+} = {}): Promise<import('@/types').AudioFeedResult> =>
+  api.audioFeed?.(params) ?? Promise.reject(new Error('当前服务端不支持听书频道'));
+export const canCircleSync = typeof api.circleSync === 'function';
+export const circleSync = (
+  cursor = '',
+  count = 20,
+): Promise<import('@/types').CircleSyncResult> =>
+  api.circleSync?.(cursor, count) ?? Promise.reject(new Error('当前服务端不支持圈子同步'));
 export const ranking = api.ranking.bind(api);
 export const recommend = api.recommend.bind(api);
 export const rankBoards = api.rankBoards.bind(api);
@@ -503,3 +625,7 @@ export const dramaDanmaku = (
   api.dramaDanmaku
     ? api.dramaDanmaku(videoId, seriesId, startOffsetTime, durationSeconds, cursor)
     : Promise.resolve({ items: [] });
+
+// 搜索页热搜词：复用社区只读数据层（与 Community/HotSearch 同一 RPC）
+export { communityHotSearch } from './communityApi';
+export type { CommunityHotSearchResult, HotSearchItem } from './communityApi';

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   CommentOutlined,
@@ -7,7 +7,6 @@ import {
   MessageOutlined,
   PictureOutlined,
   RightOutlined,
-  ShareAltOutlined,
   StarOutlined,
 } from '@ant-design/icons';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -15,22 +14,34 @@ import InlineLoading from '@/components/InlineLoading';
 import NameAvatar from '@/components/NameAvatar';
 import SafeImage from '@/components/SafeImage';
 import SubpageHeader from '@/components/SubpageHeader';
+import * as api from '@/services/api';
 import {
   communityCommentDetail,
   communityPostDetail,
   communityTopicPath,
   formatBookMeta,
   formatCommunityCount,
+  type BookCard,
   type CommunityPost,
 } from '@/services/communityApi';
 import { imageSrc } from '@/utils/image';
+import { humanizeError, toastError, toastOk } from '@/utils/toast';
+import { optimisticLikeToggle, resolveLikeToggle, type LikeState } from '@/utils/interaction';
 import {
   errorText,
   formatRelativeTime,
   mergePagedData,
-  postComments,
+  postCommentAdd,
+  postCommentLike,
+  postCommentList,
+  postCommentReplies,
+  postCommentReply,
+  postDetail,
+  postLike,
+  userFollow,
   type PagedData,
   type PostComment,
+  type PostItem,
 } from '@/services/messagesApi';
 
 function safeDecode(value: string): string {
@@ -47,6 +58,126 @@ function textParagraphs(post: CommunityPost): string[] {
   return source.split(/\n+/).map((line) => line.trim()).filter(Boolean);
 }
 
+function commentIdOf(comment: PostComment): string {
+  return String(comment.id || comment.commentId || '').trim();
+}
+
+function commentUserId(comment: PostComment): string {
+  return String(
+    comment.userId
+    || comment.user?.userId
+    || comment.user?.name
+    || '',
+  ).trim();
+}
+
+function commentLiked(comment: PostComment): boolean {
+  return Boolean(comment.isLiked ?? comment.liked);
+}
+
+function commentLikeCount(comment: PostComment): number {
+  return Number(comment.likedCount ?? comment.likeCount ?? 0) || 0;
+}
+
+function appendReply(list: PostComment[], reply: PostComment): PostComment[] {
+  const id = commentIdOf(reply);
+  if (id && list.some((item) => commentIdOf(item) === id)) return list;
+  return [...list, reply];
+}
+
+function mapCommentTree(
+  list: PostComment[],
+  id: string,
+  patch: (comment: PostComment) => PostComment,
+): PostComment[] {
+  let changed = false;
+  const next = list.map((comment) => {
+    if (commentIdOf(comment) === id) {
+      changed = true;
+      return patch(comment);
+    }
+    if (comment.replies && comment.replies.length > 0) {
+      const replies = mapCommentTree(comment.replies, id, patch);
+      if (replies !== comment.replies) {
+        changed = true;
+        return { ...comment, replies };
+      }
+    }
+    return comment;
+  });
+  return changed ? next : list;
+}
+
+function postItemToCommunityPost(item: PostItem): CommunityPost {
+  const authorId = String(item.authorId || item.userId || '').trim();
+  const likedCount = Number(item.likedCount ?? item.diggCount ?? 0) || 0;
+  return {
+    id: String(item.postId || item.id || ''),
+    title: item.title || '',
+    text: item.text || '',
+    pureContent: item.text || '',
+    postType: '',
+    authorName: item.authorName || '',
+    authorAvatar: item.authorAvatar || '',
+    authorId,
+    userId: authorId,
+    time: item.createTime || 0,
+    replyCount: item.commentCount ?? item.replyCount ?? 0,
+    diggCount: likedCount,
+    likedCount,
+    likeCount: likedCount,
+    isLiked: Boolean(item.isLiked ?? item.liked),
+    liked: Boolean(item.liked ?? item.isLiked),
+    collectCount: item.collectCount || 0,
+    forwardCount: 0,
+    images: item.images || [],
+    books: (item.books || []).map((book): BookCard => ({
+      id: book.id,
+      title: book.title,
+      author: book.author,
+      cover: book.cover,
+      score: 0,
+      category: '',
+      status: '',
+      readCountText: '',
+      abstract: '',
+    })),
+    forum: null,
+    topic: null,
+    tags: [],
+    forumBookId: item.forumBookId || '',
+    groupId: item.groupId || '',
+    relativeId: item.relativeId || '',
+    relativeType: item.relativeType || '',
+    serviceId: item.serviceId || '',
+    sourceType: item.sourceType || '',
+  };
+}
+
+interface ReplyPageState {
+  items: PostComment[];
+  cursor: string;
+  hasMore: boolean;
+  total: number;
+  loading: boolean;
+  loadingMore: boolean;
+  error: string;
+  moreError: string;
+}
+
+function emptyReplyPage(): ReplyPageState {
+  return {
+    items: [],
+    cursor: '',
+    hasMore: false,
+    total: 0,
+    loading: false,
+    loadingMore: false,
+    error: '',
+    moreError: '',
+  };
+}
+
 /** 受约束的帖子图集：单图限高 contain；2 图两列；3+ 三列网格；最多 9 张，可点开放大 */
 function ImageGallery({ images }: { images: string[] }) {
   const [preview, setPreview] = useState<number | null>(null);
@@ -54,7 +185,6 @@ function ImageGallery({ images }: { images: string[] }) {
   const shown = images.slice(0, 9);
   const total = images.length;
   const safeIndex = preview === null || total === 0 ? 0 : Math.min(Math.max(preview, 0), total - 1);
-  // 预览与缩略图必须走同一 imageSrc 规则（.heic 经 /heic-img 代理转码），否则原始 .heic Chromium 无法解码。
   const previewUrl = total > 0 ? imageSrc(images[safeIndex] || '') : '';
 
   useEffect(() => {
@@ -223,9 +353,15 @@ export default function CommunityPostDetail() {
   const stateRecord = (location.state || {}) as Record<string, unknown>;
   const rawKind = searchParams.get('kind') || (typeof stateRecord.kind === 'string' ? stateRecord.kind : '');
   const detailKind = safeDecode(rawKind || '');
+  const isCommentDetail = detailKind === 'comment';
   const commentTopicId = safeDecode(searchParams.get('topicId') || (typeof stateRecord.topicId === 'string' ? stateRecord.topicId : ''));
   const commentBookId = safeDecode(searchParams.get('bookId') || (typeof stateRecord.bookId === 'string' ? stateRecord.bookId : ''));
   const commentServiceId = safeDecode(searchParams.get('serviceId') || (typeof stateRecord.serviceId === 'string' ? stateRecord.serviceId : ''));
+  const initialBookId = safeDecode(
+    searchParams.get('bookId')
+    || (typeof stateRecord.bookId === 'string' ? stateRecord.bookId : '')
+    || (typeof stateRecord.forumBookId === 'string' ? stateRecord.forumBookId : ''),
+  );
 
   const [post, setPost] = useState<CommunityPost | null>(null);
   const [comments, setComments] = useState<PagedData<PostComment> | null>(null);
@@ -239,12 +375,45 @@ export default function CommunityPostDetail() {
   const detailKey = `${detailKind}:${postId}:${commentTopicId}:${commentBookId}:${commentServiceId}:${tick}`;
   const detailKeyRef = useRef(detailKey);
   detailKeyRef.current = detailKey;
+  const commentsSectionRef = useRef<HTMLElement | null>(null);
+
+  const [postLiked, setPostLiked] = useState(false);
+  const [postLikeCount, setPostLikeCount] = useState(0);
+  const [postLikeBusy, setPostLikeBusy] = useState(false);
+
+  const [followAvailable, setFollowAvailable] = useState(false);
+  const [following, setFollowing] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
+
+  const [commentText, setCommentText] = useState('');
+  const [commentBusy, setCommentBusy] = useState(false);
+  const [commentError, setCommentError] = useState('');
+
+  const [replyOpen, setReplyOpen] = useState<Record<string, boolean>>({});
+  const [replyPages, setReplyPages] = useState<Record<string, ReplyPageState>>({});
+  const [replyTarget, setReplyTarget] = useState<{
+    commentId: string;
+    replyId?: string;
+    userId: string;
+    nickname: string;
+  } | null>(null);
+  const [replyText, setReplyText] = useState('');
+  const [replyBusy, setReplyBusy] = useState(false);
+  const [replyError, setReplyError] = useState('');
+  const [commentLikeBusy, setCommentLikeBusy] = useState<Record<string, boolean>>({});
 
   const goBack = () => {
     if (fromCommunity) nav(-1);
     else nav('/community');
   };
   const retry = () => setTick((value) => value + 1);
+
+  const applyPostInteraction = (next: CommunityPost) => {
+    const liked = Boolean(next.isLiked ?? next.liked);
+    const count = Number(next.likedCount ?? next.likeCount ?? next.diggCount ?? 0) || 0;
+    setPostLiked(liked);
+    setPostLikeCount(count);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -254,6 +423,18 @@ export default function CommunityPostDetail() {
     setPost(null);
     setComments(null);
     setLoaded(false);
+    setPostLiked(false);
+    setPostLikeCount(0);
+    setCommentText('');
+    setCommentError('');
+    setCommentBusy(false);
+    setReplyOpen({});
+    setReplyPages({});
+    setReplyTarget(null);
+    setReplyText('');
+    setReplyError('');
+    setReplyBusy(false);
+    setCommentLikeBusy({});
     moreBusyRef.current = false;
     setMoreLoading(false);
     if (!postId) {
@@ -263,15 +444,33 @@ export default function CommunityPostDetail() {
         alive = false;
       };
     }
-    const detailRequest = detailKind === 'comment'
-      ? communityCommentDetail({
-        commentId: postId,
-        groupId: commentTopicId || undefined,
-        bookId: commentBookId || undefined,
-        serviceId: commentServiceId || undefined,
-      })
-      : communityPostDetail({ postId });
-    void detailRequest
+    const loadDetail = async () => {
+      if (isCommentDetail) {
+        return communityCommentDetail({
+          commentId: postId,
+          groupId: commentTopicId || undefined,
+          bookId: commentBookId || undefined,
+          serviceId: commentServiceId || undefined,
+        });
+      }
+      try {
+        const res = await communityPostDetail({
+          postId,
+          bookId: initialBookId || undefined,
+          forumBookId: initialBookId || undefined,
+        });
+        if (res.post) return res;
+        throw new Error('帖子详情为空');
+      } catch (primaryErr) {
+        const fallback = await postDetail({ postId, bookId: initialBookId || undefined });
+        if (!fallback.post) throw primaryErr;
+        return {
+          post: postItemToCommunityPost(fallback.post),
+          comments: fallback.comments,
+        };
+      }
+    };
+    void loadDetail()
       .then((res) => {
         if (!alive) return;
         setPost(res.post);
@@ -280,8 +479,9 @@ export default function CommunityPostDetail() {
           items: list.items,
           cursor: list.cursor,
           hasMore: list.hasMore && list.items.length > 0,
-          total: list.total,
+          total: list.total || list.items.length,
         });
+        if (res.post) applyPostInteraction(res.post);
         setLoaded(true);
       })
       .catch((err) => {
@@ -293,10 +493,39 @@ export default function CommunityPostDetail() {
     return () => {
       alive = false;
     };
-  }, [postId, detailKind, commentTopicId, commentBookId, commentServiceId, tick]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [postId, detailKind, commentTopicId, commentBookId, commentServiceId, initialBookId, tick]);
+
+  const authorId = post ? String(post.authorId || post.userId || '').trim() : '';
+  useEffect(() => {
+    let alive = true;
+    setFollowAvailable(false);
+    setFollowing(false);
+    if (!post || isCommentDetail || !authorId) return () => { alive = false; };
+    setFollowAvailable(true);
+    void api.userProfile(authorId)
+      .then((profile) => {
+        if (!alive) return;
+        if (profile.isSelf || profile.canFollow === false) {
+          setFollowAvailable(false);
+          return;
+        }
+        setFollowAvailable(true);
+        // 上游 relation_type: 1=未关注, 2=已关注/互关（>=2 视为已关注）
+        setFollowing(Number(profile.relationType) >= 2);
+      })
+      .catch(() => {
+        if (alive) setFollowAvailable(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [post, authorId, isCommentDetail]);
+
+  const targetBookId = post?.forumBookId || initialBookId || '';
 
   const loadMoreComments = async (retryMore = false) => {
-    if (detailKind === 'comment') return;
+    if (isCommentDetail) return;
     if (!comments || moreBusyRef.current || !postId) return;
     if (!retryMore && (!comments.hasMore || comments.items.length === 0)) return;
     const key = detailKeyRef.current;
@@ -304,14 +533,15 @@ export default function CommunityPostDetail() {
     setMoreLoading(true);
     setMoreError('');
     try {
-      const res = await postComments({
+      const res = await postCommentList({
         postId,
+        bookId: targetBookId || undefined,
         cursor: comments.cursor || undefined,
         count: 20,
       });
       if (detailKeyRef.current !== key) return;
       setComments((prev) => (prev
-        ? mergePagedData(prev, res, (comment) => comment.id || `${comment.time}:${comment.authorName}:${comment.text.slice(0, 16)}`)
+        ? mergePagedData(prev, res, (comment) => commentIdOf(comment) || `${comment.time}:${comment.authorName}:${comment.text.slice(0, 16)}`)
         : prev));
     } catch (err) {
       if (detailKeyRef.current === key) {
@@ -325,13 +555,342 @@ export default function CommunityPostDetail() {
     }
   };
 
-  const commentTotal = comments ? (comments.total || comments.items.length) : 0;
-  const postStats = post ? [
-    post.replyCount > 0 ? { key: 'reply', icon: <MessageOutlined />, text: `${formatCommunityCount(post.replyCount)} 回复` } : null,
-    post.diggCount > 0 ? { key: 'digg', icon: <LikeOutlined />, text: `${formatCommunityCount(post.diggCount)} 赞` } : null,
-    post.collectCount > 0 ? { key: 'collect', icon: <StarOutlined />, text: `${formatCommunityCount(post.collectCount)} 收藏` } : null,
-    post.forwardCount > 0 ? { key: 'forward', icon: <ShareAltOutlined />, text: `${formatCommunityCount(post.forwardCount)} 转发` } : null,
-  ].filter((entry): entry is { key: string; icon: JSX.Element; text: string } => !!entry) : [];
+  const togglePostLike = async () => {
+    if (!post || postLikeBusy || isCommentDetail) return;
+    const previous: LikeState = { liked: postLiked, count: postLikeCount };
+    const optimistic = optimisticLikeToggle(previous);
+    setPostLiked(optimistic.liked);
+    setPostLikeCount(optimistic.count);
+    setPostLikeBusy(true);
+    try {
+      const res = await postLike({ postId, like: optimistic.liked });
+      const next = resolveLikeToggle(previous, res);
+      setPostLiked(next.liked);
+      setPostLikeCount(next.count);
+      toastOk(next.liked ? '已点赞' : '已取消点赞');
+    } catch (err) {
+      setPostLiked(previous.liked);
+      setPostLikeCount(previous.count);
+      toastError(err, '点赞失败，请稍后再试');
+    } finally {
+      setPostLikeBusy(false);
+    }
+  };
+
+  const toggleFollow = async () => {
+    if (!authorId || followBusy) return;
+    const previous = following;
+    const next = !previous;
+    setFollowBusy(true);
+    try {
+      const res = await userFollow({ userId: authorId, follow: next });
+      setFollowing(res.followed);
+      toastOk(res.followed ? '已关注作者' : '已取消关注');
+    } catch (err) {
+      setFollowing(previous);
+      toastError(err, '关注失败，请稍后再试');
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
+  const submitComment = async (event: FormEvent) => {
+    event.preventDefault();
+    if (commentBusy || isCommentDetail) return;
+    const text = commentText.trim();
+    if (!text) {
+      setCommentError('请输入评论内容');
+      return;
+    }
+    setCommentBusy(true);
+    setCommentError('');
+    try {
+      const res = await postCommentAdd({
+        postId,
+        bookId: targetBookId || undefined,
+        text,
+      });
+      if (!res.ok) throw new Error('发表评论失败');
+      const created: PostComment = res.comment || {
+        id: res.commentId,
+        commentId: res.commentId,
+        text,
+        authorName: '我',
+        authorAvatar: '',
+        userId: '',
+        time: Math.floor(Date.now() / 1000),
+        likeCount: 0,
+        likedCount: 0,
+        isLiked: false,
+        liked: false,
+        replyCount: 0,
+        images: [],
+      };
+      setComments((prev) => {
+        const base = prev || { items: [], cursor: '', hasMore: false, total: 0 };
+        const items = [created, ...base.items.filter((item) => commentIdOf(item) !== commentIdOf(created))];
+        return {
+          ...base,
+          items,
+          total: Math.max(base.total + 1, items.length),
+        };
+      });
+      setCommentText('');
+      toastOk('评论已发布');
+    } catch (err) {
+      const message = humanizeError(err, '评论发布失败，请稍后再试');
+      setCommentError(message);
+      toastError(err, '评论发布失败');
+    } finally {
+      setCommentBusy(false);
+    }
+  };
+
+  const applyCommentLike = (id: string, liked: boolean, count: number) => {
+    const patch = (comment: PostComment): PostComment => ({
+      ...comment,
+      isLiked: liked,
+      liked,
+      likeCount: count,
+      likedCount: count,
+    });
+    setComments((prev) => (prev ? { ...prev, items: mapCommentTree(prev.items, id, patch) } : prev));
+    setReplyPages((prev) => {
+      let changed = false;
+      const next: Record<string, ReplyPageState> = {};
+      for (const [key, page] of Object.entries(prev)) {
+        const items = mapCommentTree(page.items, id, patch);
+        if (items !== page.items) changed = true;
+        next[key] = items === page.items ? page : { ...page, items };
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const toggleCommentLike = async (comment: PostComment) => {
+    const id = commentIdOf(comment);
+    if (!id || commentLikeBusy[id]) return;
+    const previous: LikeState = { liked: commentLiked(comment), count: commentLikeCount(comment) };
+    const optimistic = optimisticLikeToggle(previous);
+    setCommentLikeBusy((prev) => ({ ...prev, [id]: true }));
+    applyCommentLike(id, optimistic.liked, optimistic.count);
+    try {
+      const res = await postCommentLike({ commentId: id, like: optimistic.liked });
+      const next = resolveLikeToggle(previous, res);
+      applyCommentLike(id, next.liked, next.count);
+    } catch (err) {
+      applyCommentLike(id, previous.liked, previous.count);
+      toastError(err, '点赞失败，请稍后再试');
+    } finally {
+      setCommentLikeBusy((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }
+  };
+
+  const loadReplies = async (comment: PostComment) => {
+    const cid = commentIdOf(comment);
+    if (!cid) return;
+    setReplyOpen((prev) => ({ ...prev, [cid]: true }));
+    setReplyPages((prev) => ({
+      ...prev,
+      [cid]: { ...(prev[cid] || emptyReplyPage()), loading: true, error: '', moreError: '' },
+    }));
+    try {
+      const res = await postCommentReplies({
+        postId,
+        commentId: cid,
+        bookId: targetBookId || undefined,
+        count: 20,
+      });
+      setReplyPages((prev) => ({
+        ...prev,
+        [cid]: {
+          items: res.items,
+          cursor: res.cursor,
+          hasMore: res.hasMore && res.items.length > 0,
+          total: res.total || res.items.length,
+          loading: false,
+          loadingMore: false,
+          error: '',
+          moreError: '',
+        },
+      }));
+    } catch (err) {
+      setReplyPages((prev) => ({
+        ...prev,
+        [cid]: {
+          ...(prev[cid] || emptyReplyPage()),
+          loading: false,
+          error: humanizeError(err, '回复加载失败'),
+        },
+      }));
+    }
+  };
+
+  const toggleReplies = (comment: PostComment) => {
+    const cid = commentIdOf(comment);
+    if (!cid) return;
+    if (replyOpen[cid]) {
+      setReplyOpen((prev) => ({ ...prev, [cid]: false }));
+      return;
+    }
+    const page = replyPages[cid];
+    if (page && page.items.length > 0 && !page.error) {
+      setReplyOpen((prev) => ({ ...prev, [cid]: true }));
+      return;
+    }
+    void loadReplies(comment);
+  };
+
+  const loadMoreReplies = async (comment: PostComment) => {
+    const cid = commentIdOf(comment);
+    const page = replyPages[cid];
+    if (!cid || !page || page.loading || page.loadingMore || !page.hasMore) return;
+    setReplyPages((prev) => ({
+      ...prev,
+      [cid]: { ...(prev[cid] || emptyReplyPage()), loadingMore: true, moreError: '' },
+    }));
+    try {
+      const res = await postCommentReplies({
+        postId,
+        commentId: cid,
+        bookId: targetBookId || undefined,
+        cursor: page.cursor || undefined,
+        count: 20,
+      });
+      setReplyPages((prev) => {
+        const current = prev[cid] || emptyReplyPage();
+        const merged = mergePagedData(
+          { items: current.items, cursor: current.cursor, hasMore: current.hasMore, total: current.total },
+          res,
+          (reply) => commentIdOf(reply),
+        );
+        return {
+          ...prev,
+          [cid]: {
+            ...current,
+            items: merged.items,
+            cursor: merged.cursor,
+            hasMore: merged.hasMore,
+            total: Math.max(current.total, merged.total),
+            loadingMore: false,
+            moreError: '',
+          },
+        };
+      });
+    } catch (err) {
+      setReplyPages((prev) => ({
+        ...prev,
+        [cid]: {
+          ...(prev[cid] || emptyReplyPage()),
+          loadingMore: false,
+          moreError: humanizeError(err, '加载更多回复失败'),
+        },
+      }));
+    }
+  };
+
+  const openReply = (comment: PostComment, parentId?: string) => {
+    const userId = commentUserId(comment);
+    const cid = commentIdOf(comment);
+    if (!userId || !cid) {
+      toastError(new Error('无法获取被回复用户'), '无法回复该用户');
+      return;
+    }
+    const rootId = parentId || cid;
+    setReplyTarget({
+      commentId: rootId,
+      replyId: parentId ? cid : undefined,
+      userId,
+      nickname: comment.authorName || '用户',
+    });
+    setReplyText('');
+    setReplyError('');
+  };
+
+  const submitReply = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!replyTarget || replyBusy) return;
+    const text = replyText.trim();
+    if (!text) {
+      setReplyError('请输入回复内容');
+      return;
+    }
+    setReplyBusy(true);
+    setReplyError('');
+    try {
+      const res = await postCommentReply({
+        postId,
+        commentId: replyTarget.commentId,
+        userId: replyTarget.userId,
+        text,
+        replyId: replyTarget.replyId,
+        bookId: targetBookId || undefined,
+      });
+      if (!res.ok) throw new Error('回复失败');
+      const created: PostComment = res.reply || {
+        id: res.replyId,
+        commentId: res.replyId,
+        text,
+        authorName: '我',
+        authorAvatar: '',
+        userId: '',
+        time: Math.floor(Date.now() / 1000),
+        likeCount: 0,
+        likedCount: 0,
+        isLiked: false,
+        liked: false,
+        replyCount: 0,
+        replyTo: {
+          commentId: replyTarget.commentId,
+          replyId: replyTarget.replyId || '',
+          userId: replyTarget.userId,
+          nickname: replyTarget.nickname,
+          avatar: '',
+        },
+        images: [],
+      };
+      const targetCommentId = replyTarget.commentId;
+      setComments((prev) => (prev
+        ? {
+          ...prev,
+          items: prev.items.map((comment) => (commentIdOf(comment) === targetCommentId
+            ? {
+              ...comment,
+              replyCount: (comment.replyCount || 0) + 1,
+              replies: appendReply(comment.replies || [], created),
+            }
+            : comment)),
+        }
+        : prev));
+      setReplyPages((prev) => {
+        const page = prev[targetCommentId];
+        if (!page) return prev;
+        return {
+          ...prev,
+          [targetCommentId]: {
+            ...page,
+            items: appendReply(page.items, created),
+            total: page.total + 1,
+          },
+        };
+      });
+      setReplyTarget(null);
+      setReplyText('');
+      toastOk('回复已发布');
+    } catch (err) {
+      const message = humanizeError(err, '回复失败，请稍后再试');
+      setReplyError(message);
+      toastError(err, '回复失败');
+    } finally {
+      setReplyBusy(false);
+    }
+  };
+
+  const commentTotal = comments ? Math.max(comments.total || 0, comments.items.length) : 0;
   const forumStats = post?.forum ? [
     post.forum.viewCount > 0 ? `${formatCommunityCount(post.forum.viewCount)} 浏览` : '',
     post.forum.joinCount > 0 ? `${formatCommunityCount(post.forum.joinCount)} 加入` : '',
@@ -339,12 +898,151 @@ export default function CommunityPostDetail() {
     post.forum.updatedAt > 0 ? `${formatRelativeTime(post.forum.updatedAt)}更新` : '',
   ].filter(Boolean).join(' · ') : '';
 
+  const renderComment = (comment: PostComment, parentId?: string): JSX.Element => {
+    const cid = commentIdOf(comment);
+    const uid = commentUserId(comment);
+    const isReply = !!parentId;
+    const liked = commentLiked(comment);
+    const likeCount = commentLikeCount(comment);
+    const busy = Boolean(commentLikeBusy[cid]);
+    const rootId = parentId || cid;
+    const replyFormOpen = Boolean(replyTarget)
+      && replyTarget?.commentId === rootId
+      && (isReply ? replyTarget?.replyId === cid : !replyTarget?.replyId);
+    const page = !isReply ? replyPages[cid] : undefined;
+    const open = !isReply && Boolean(replyOpen[cid]);
+    const replyCount = Number(comment.replyCount || 0) || (comment.replies?.length || 0);
+    const openUser = () => {
+      if (uid) nav(`/user/${encodeURIComponent(uid)}`);
+    };
+    return (
+      <article className={`pl-comment cm-comment${isReply ? ' is-reply' : ''}`} key={`${parentId || 'comment'}:${cid}`}>
+        {uid ? (
+          <button
+            type="button"
+            className="cm-avatar-btn"
+            onClick={openUser}
+            aria-label={`查看 ${comment.authorName || '用户'} 的主页`}
+          >
+            <NameAvatar name={comment.authorName} src={comment.authorAvatar} size={isReply ? 28 : 34} />
+          </button>
+        ) : (
+          <NameAvatar name={comment.authorName} src={comment.authorAvatar} size={isReply ? 28 : 34} />
+        )}
+        <div className="pl-comment-main">
+          <div className="pl-comment-head">
+            {uid ? (
+              <button type="button" className="cm-comment-name-btn" onClick={openUser}>
+                <strong>{comment.authorName || '用户'}</strong>
+              </button>
+            ) : (
+              <strong>{comment.authorName || '用户'}</strong>
+            )}
+            <time>{formatRelativeTime(comment.time)}</time>
+          </div>
+          {comment.replyTo?.nickname && (
+            <span className="cm-reply-to">回复 @{comment.replyTo.nickname}</span>
+          )}
+          {comment.text && <p className="pl-comment-text">{comment.text}</p>}
+          {comment.images.length > 0 && (
+            <div className={`pl-image-grid comment-images count-${Math.min(comment.images.length, 4)}`}>
+              {comment.images.slice(0, 4).map((url, imgIndex) => (
+                <span className="pl-image-cell" key={`${url}-${imgIndex}`}>
+                  <SafeImage
+                    src={url}
+                    alt=""
+                    preventUpscale
+                    fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
+                  />
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="cm-comment-actions">
+            <button
+              type="button"
+              className={`cm-comment-like${liked ? ' active' : ''}`}
+              disabled={busy}
+              aria-pressed={liked}
+              onClick={() => void toggleCommentLike(comment)}
+            >
+              <LikeOutlined /> {likeCount > 0 ? formatCommunityCount(likeCount) : '赞'}
+            </button>
+            {!isCommentDetail && (
+              <button
+                type="button"
+                className="cm-comment-reply"
+                onClick={() => openReply(comment, parentId)}
+              >
+                <MessageOutlined /> 回复
+              </button>
+            )}
+          </div>
+          {replyFormOpen && (
+            <form className="cm-reply-form" onSubmit={submitReply}>
+              <textarea
+                className="cm-reply-input"
+                value={replyText}
+                onChange={(event) => setReplyText(event.target.value)}
+                placeholder={`回复 @${replyTarget?.nickname || ''}`}
+                aria-label={`回复 @${replyTarget?.nickname || ''}`}
+                rows={2}
+              />
+              {replyError && <p className="cm-form-error">{replyError}</p>}
+              <div className="cm-form-actions">
+                <button
+                  type="button"
+                  className="cm-form-cancel"
+                  onClick={() => {
+                    setReplyTarget(null);
+                    setReplyError('');
+                  }}
+                >
+                  取消
+                </button>
+                <button type="submit" className="cm-form-submit" disabled={replyBusy || !replyText.trim()}>
+                  {replyBusy ? '发送中…' : '回复'}
+                </button>
+              </div>
+            </form>
+          )}
+          {!isReply && replyCount > 0 && (
+            <div className="cm-replies">
+              <button type="button" className="cm-reply-toggle" onClick={() => toggleReplies(comment)}>
+                {open ? '收起回复' : `展开 ${replyCount} 条回复`}
+              </button>
+              {open && (
+                <div className="cm-reply-list">
+                  {page?.loading && <InlineLoading text="正在加载回复…" inline />}
+                  {page?.error && (
+                    <ErrorRetry compact message={page.error} onRetry={() => void loadReplies(comment)} />
+                  )}
+                  {page?.items.map((reply) => renderComment(reply, cid))}
+                  {page && page.items.length > 0 && (
+                    <div className="mp-list-footer cm-reply-footer">
+                      {page.moreError && (
+                        <ErrorRetry compact message={page.moreError} onRetry={() => void loadMoreReplies(comment)} />
+                      )}
+                      {page.loadingMore && <InlineLoading text="正在加载更多回复…" inline />}
+                      {!page.loadingMore && !page.moreError && page.hasMore && (
+                        <button type="button" className="mp-load-more" onClick={() => void loadMoreReplies(comment)}>
+                          加载更多回复
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </article>
+    );
+  };
+
   return (
     <div className="mp-page pl-page pl-detail-page cm-detail-page">
-      <SubpageHeader
-        title="帖子详情"
-        onBack={goBack}
-      />
+      <SubpageHeader title="帖子详情" onBack={goBack} />
 
       {loading && !loaded ? (
         <div className="loading">
@@ -362,21 +1060,45 @@ export default function CommunityPostDetail() {
         <>
           <article className="pl-detail-card cm-post-card">
             <header className="pl-detail-head">
-              <NameAvatar name={post.authorName} src={post.authorAvatar} size={40} />
+              {authorId ? (
+                <button
+                  type="button"
+                  className="cm-author-btn"
+                  onClick={() => nav(`/user/${encodeURIComponent(authorId)}`)}
+                  aria-label={`查看 ${post.authorName || '作者'} 的主页`}
+                >
+                  <NameAvatar name={post.authorName} src={post.authorAvatar} size={40} />
+                </button>
+              ) : (
+                <NameAvatar name={post.authorName} src={post.authorAvatar} size={40} />
+              )}
               <div className="pl-detail-author">
-                <strong>{post.authorName || '社区用户'}</strong>
+                {authorId ? (
+                  <button
+                    type="button"
+                    className="cm-author-btn cm-author-name-btn"
+                    onClick={() => nav(`/user/${encodeURIComponent(authorId)}`)}
+                  >
+                    <strong>{post.authorName || '社区用户'}</strong>
+                  </button>
+                ) : (
+                  <strong>{post.authorName || '社区用户'}</strong>
+                )}
                 {post.time > 0 && (
                   <time className="cm-post-time">{formatRelativeTime(post.time)}</time>
                 )}
               </div>
-              <button
-                type="button"
-                className="cm-follow-btn"
-                disabled
-                title="关注功能暂未开放"
-              >
-                + 关注
-              </button>
+              {followAvailable && authorId && (
+                <button
+                  type="button"
+                  className={`cm-follow-btn${following ? ' active' : ''}`}
+                  disabled={followBusy}
+                  aria-pressed={following}
+                  onClick={() => void toggleFollow()}
+                >
+                  {followBusy ? '处理中…' : following ? '已关注' : '+ 关注'}
+                </button>
+              )}
             </header>
 
             <div className="pl-detail-body">
@@ -474,20 +1196,39 @@ export default function CommunityPostDetail() {
                 </div>
               )}
 
+              <div className="cm-post-actions">
+                {!isCommentDetail && (
+                  <button
+                    type="button"
+                    className={`cm-like-btn${postLiked ? ' active' : ''}`}
+                    disabled={postLikeBusy}
+                    aria-pressed={postLiked}
+                    onClick={() => void togglePostLike()}
+                  >
+                    <LikeOutlined /> {postLikeCount > 0 ? formatCommunityCount(postLikeCount) : '点赞'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="cm-action-btn"
+                  onClick={() => commentsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                >
+                  <MessageOutlined /> {commentTotal > 0 ? `${formatCommunityCount(commentTotal)} 评论` : '评论'}
+                </button>
+              </div>
+
               <div className="pl-detail-meta-row">
                 {post.time > 0 && <time>{formatRelativeTime(post.time)}</time>}
-                {postStats.length > 0 && (
+                {post.replyCount > 0 && (
                   <span className="pl-detail-stats">
-                    {postStats.map((entry) => (
-                      <span key={entry.key}>{entry.icon} {entry.text}</span>
-                    ))}
+                    <span><MessageOutlined /> {formatCommunityCount(post.replyCount)} 回复</span>
                   </span>
                 )}
               </div>
             </div>
           </article>
 
-          <section className="pl-comments cm-comments" aria-label="评论">
+          <section className="pl-comments cm-comments" aria-label="评论" ref={commentsSectionRef}>
             <div className="pl-comments-head">
               <h2 className="pl-comments-title">
                 全部评论{commentTotal > 0 ? ` ${formatCommunityCount(commentTotal)}` : ''}
@@ -498,42 +1239,7 @@ export default function CommunityPostDetail() {
               <p className="pl-comments-empty">暂无评论</p>
             ) : (
               <div className="pl-comment-list">
-                {comments.items.map((comment, index) => (
-                  <article className="pl-comment" key={comment.id || `${comment.time}-${index}`}>
-                    <NameAvatar name={comment.authorName} src={comment.authorAvatar} size={34} />
-                    <div className="pl-comment-main">
-                      <div className="pl-comment-head">
-                        <strong>{comment.authorName || '用户'}</strong>
-                        <time>{formatRelativeTime(comment.time)}</time>
-                      </div>
-                      {comment.text && <p className="pl-comment-text">{comment.text}</p>}
-                      {comment.images.length > 0 && (
-                        <div className={`pl-image-grid comment-images count-${Math.min(comment.images.length, 4)}`}>
-                          {comment.images.slice(0, 4).map((url, imgIndex) => (
-                            <span className="pl-image-cell" key={`${url}-${imgIndex}`}>
-                              <SafeImage
-                                src={url}
-                                alt=""
-                                preventUpscale
-                                fallback={<span className="pl-image-fallback"><PictureOutlined /></span>}
-                              />
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {(comment.likeCount > 0 || comment.replyCount > 0) && (
-                        <div className="pl-comment-meta">
-                          {comment.likeCount > 0 && (
-                            <span><LikeOutlined /> {formatCommunityCount(comment.likeCount)}</span>
-                          )}
-                          {comment.replyCount > 0 && (
-                            <span><MessageOutlined /> {formatCommunityCount(comment.replyCount)}</span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </article>
-                ))}
+                {comments.items.map((comment) => renderComment(comment))}
               </div>
             )}
 
@@ -549,6 +1255,30 @@ export default function CommunityPostDetail() {
                 <span className="mp-list-end">没有更多评论了</span>
               )}
             </div>
+
+            {!isCommentDetail && (
+              <form className="cm-comment-composer" onSubmit={submitComment}>
+                <textarea
+                  className="cm-comment-input"
+                  value={commentText}
+                  onChange={(event) => setCommentText(event.target.value)}
+                  placeholder="说点什么…"
+                  aria-label="发表评论"
+                  rows={3}
+                />
+                {commentError && <p className="cm-form-error">{commentError}</p>}
+                <div className="cm-form-actions">
+                  <span className="cm-comment-tip">友善交流，理性讨论</span>
+                  <button
+                    type="submit"
+                    className="cm-form-submit"
+                    disabled={commentBusy || !commentText.trim()}
+                  >
+                    {commentBusy ? '发布中…' : '发布'}
+                  </button>
+                </div>
+              </form>
+            )}
           </section>
         </>
       ) : null}

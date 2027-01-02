@@ -28,6 +28,8 @@ import './styles/messages-plaza.css';
 import './styles/circles.css';
 import './styles/community.css';
 import './styles/message-toast.css';
+import './styles/discover.css';
+import './styles/profile-round2.css';
 
 // antd 静态方法（message.xxx）拿不到 ConfigProvider 的 token，深色主题下是白条。
 // 用 App 组件拿到内部实例再绑出去，非组件代码也能发跟随主题的提示。

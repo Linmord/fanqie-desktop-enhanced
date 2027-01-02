@@ -201,21 +201,52 @@ export interface FeedBook {
   cover: string;
 }
 
+export interface FeedAuthor {
+  userId?: string;
+  id?: string;
+  nickname?: string;
+  name?: string;
+  avatar?: string;
+  encodeUserId?: string;
+}
+
 export interface FeedItem {
   type: FeedItemType;
+  /** r4 实体类型：post / topic（兼容旧 type） */
+  kind?: string;
   id: string;
+  /** 帖子 id（kind=post 时与 id 相同） */
+  postId?: string;
+  /** 话题 id（kind=topic 时填充） */
+  topicId?: string;
   title: string;
   text: string;
   authorName: string;
   authorAvatar: string;
+  author?: FeedAuthor;
+  user?: FeedAuthor;
+  /** 作者可读数值 userId（可能为编码串） */
+  authorId?: string;
+  userId?: string;
   cover: string;
   replyCount: number;
   diggCount: number;
+  /** r4 互动计数（与旧字段同值，缺省回退旧字段） */
+  likedCount?: number;
+  commentCount?: number;
+  isLiked?: boolean;
+  liked?: boolean;
   createTime: number;
   images: string[];
   books: FeedBook[];
   schema: string;
   forumId: string;
+  forumBookId?: string;
+  groupId?: string;
+  relativeId?: string;
+  relativeType?: string;
+  serviceId?: string;
+  sourceType?: string;
 }
 
 export interface PostItem extends FeedItem {
@@ -234,6 +265,9 @@ export interface PostItem extends FeedItem {
 export interface PlazaCell {
   name: string;
   showType: string;
+  /** 上游 cell 标识，广场翻页（plazaMore）必须带回才能继续取下一页 */
+  cellId?: string;
+  cellSubId?: string;
   items: FeedItem[];
 }
 
@@ -244,15 +278,33 @@ export interface PlazaFeedResult {
   cells: PlazaCell[];
 }
 
+export interface PostCommentReplyTo {
+  commentId: string;
+  replyId: string;
+  userId: string;
+  nickname: string;
+  avatar: string;
+}
+
 export interface PostComment {
   id: string;
+  commentId?: string;
   text: string;
   authorName: string;
   authorAvatar: string;
+  userId?: string;
+  user?: { userId?: string; nickname?: string; name?: string; avatar?: string };
   time: number;
   likeCount: number;
+  likedCount?: number;
+  isLiked?: boolean;
+  liked?: boolean;
   replyCount: number;
+  replyTo?: PostCommentReplyTo | null;
+  replies?: PostComment[];
   images: string[];
+  serviceId?: string;
+  bookId?: string;
 }
 
 export interface CommentListResult {
@@ -278,6 +330,8 @@ export interface PlazaFeedState {
   sessionId: string;
   nextOffset: number;
   hasMore: boolean;
+  cellId?: string;
+  cellSubId?: string;
   items: FeedItem[];
 }
 
@@ -342,12 +396,97 @@ export interface PlazaMoreParams {
 
 export interface PostDetailParams {
   postId: string;
+  bookId?: string;
 }
 
 export interface PostCommentsParams {
   postId: string;
+  bookId?: string;
   cursor?: string;
   count?: number;
+}
+
+export interface PostCommentListParams {
+  postId: string;
+  bookId?: string;
+  cursor?: string;
+  count?: number;
+}
+
+export interface PostCommentRepliesParams {
+  postId: string;
+  commentId: string;
+  bookId?: string;
+  cursor?: string;
+  count?: number;
+}
+
+export interface PostCommentAddParams {
+  postId: string;
+  bookId?: string;
+  text: string;
+}
+
+export interface PostCommentReplyParams {
+  postId: string;
+  commentId: string;
+  userId: string;
+  text: string;
+  replyId?: string;
+  bookId?: string;
+}
+
+export interface PostCommentDeleteParams {
+  commentId: string;
+  isReply?: boolean;
+}
+
+export interface PostLikeParams {
+  postId: string;
+  like: boolean;
+}
+
+export interface PostCommentLikeParams {
+  commentId: string;
+  like: boolean;
+}
+
+export interface UserFollowParams {
+  userId: string;
+  follow: boolean;
+}
+
+export interface PostCommentAddResult {
+  ok: boolean;
+  commentId: string;
+  comment: PostComment | null;
+}
+
+export interface PostCommentReplyResult {
+  ok: boolean;
+  commentId: string;
+  replyId: string;
+  reply: PostComment | null;
+}
+
+export interface PostLikeResult {
+  liked: boolean;
+  likeCount?: number;
+  replyCount?: number;
+}
+
+export interface PostCommentLikeResult {
+  liked: boolean;
+}
+
+export interface UserFollowResult {
+  followed: boolean;
+}
+
+export interface PostCommentDeleteResult {
+  deleted: boolean;
+  commentId: string;
+  isReply: boolean;
 }
 
 export function messageCenterParams(input: MessageCenterParams = {}): Record<string, unknown> {
@@ -402,14 +541,66 @@ export function plazaMoreParams(input: PlazaMoreParams = {}): Record<string, unk
 }
 
 export function postDetailParams(input: PostDetailParams): Record<string, unknown> {
-  return { postId: input.postId };
+  const params: Record<string, unknown> = { postId: input.postId };
+  if (input.bookId) params.bookId = input.bookId;
+  return params;
 }
 
 export function postCommentsParams(input: PostCommentsParams): Record<string, unknown> {
   const params: Record<string, unknown> = { postId: input.postId };
+  if (input.bookId) params.bookId = input.bookId;
   if (input.cursor) params.cursor = input.cursor;
   if (input.count !== undefined && Number.isFinite(input.count)) params.count = input.count;
   return params;
+}
+
+export function postCommentListParams(input: PostCommentListParams): Record<string, unknown> {
+  return postCommentsParams(input);
+}
+
+export function postCommentRepliesParams(input: PostCommentRepliesParams): Record<string, unknown> {
+  const params: Record<string, unknown> = {
+    postId: toText(input.postId),
+    commentId: toText(input.commentId),
+  };
+  if (input.bookId) params.bookId = toText(input.bookId);
+  if (input.cursor) params.cursor = toText(input.cursor);
+  if (input.count !== undefined && Number.isFinite(input.count)) params.count = Math.floor(input.count);
+  return params;
+}
+
+export function postCommentAddParams(input: PostCommentAddParams): Record<string, unknown> {
+  const params: Record<string, unknown> = { postId: toText(input.postId), text: toText(input.text) };
+  if (input.bookId) params.bookId = toText(input.bookId);
+  return params;
+}
+
+export function postCommentReplyParams(input: PostCommentReplyParams): Record<string, unknown> {
+  const params: Record<string, unknown> = {
+    postId: toText(input.postId),
+    commentId: toText(input.commentId),
+    userId: toText(input.userId),
+    text: toText(input.text),
+  };
+  if (input.replyId) params.replyId = toText(input.replyId);
+  if (input.bookId) params.bookId = toText(input.bookId);
+  return params;
+}
+
+export function postCommentDeleteParams(input: PostCommentDeleteParams): Record<string, unknown> {
+  return { commentId: toText(input.commentId), isReply: !!input.isReply };
+}
+
+export function postLikeParams(input: PostLikeParams): Record<string, unknown> {
+  return { postId: toText(input.postId), like: !!input.like };
+}
+
+export function postCommentLikeParams(input: PostCommentLikeParams): Record<string, unknown> {
+  return { commentId: toText(input.commentId), like: !!input.like };
+}
+
+export function userFollowParams(input: UserFollowParams): Record<string, unknown> {
+  return { userId: toText(input.userId), follow: !!input.follow };
 }
 
 // ---- 响应归一化 ----
@@ -896,6 +1087,20 @@ function normalizeFeedBook(raw: unknown): FeedBook | null {
   return book.id || book.title ? book : null;
 }
 
+function normalizeFeedAuthor(raw: unknown): FeedAuthor | undefined {
+  const src = asRecord(raw);
+  if (Object.keys(src).length === 0) return undefined;
+  const out: FeedAuthor = {
+    userId: toText(src.userId ?? src.user_id ?? src.id),
+    id: toText(src.id ?? src.userId ?? src.user_id),
+    nickname: toText(src.nickname ?? src.nickName ?? src.name),
+    name: toText(src.name ?? src.nickname ?? src.nickName),
+    avatar: cleanMediaUrl(src.avatar ?? src.avatarUrl ?? src.avatar_url),
+    encodeUserId: toText(src.encodeUserId ?? src.encode_user_id),
+  };
+  return out.userId || out.nickname || out.avatar ? out : undefined;
+}
+
 export function normalizeFeedItem(raw: unknown): FeedItem | null {
   const src = asRecord(raw);
   const type = normalizeFeedType(src.type);
@@ -903,21 +1108,54 @@ export function normalizeFeedItem(raw: unknown): FeedItem | null {
   const books = toRawList(src.books)
     .map(normalizeFeedBook)
     .filter((book): book is FeedBook => !!book);
+  const author = normalizeFeedAuthor(src.author);
+  const user = normalizeFeedAuthor(src.user);
+  const kind = toText(src.kind ?? src.detailType ?? src.detail_type) || type;
+  const id = toText(src.id ?? src.postId ?? src.post_id ?? src.topicId ?? src.topic_id);
+  const authorName = toText(src.authorName ?? src.author_name)
+    || author?.nickname || author?.name
+    || user?.nickname || user?.name
+    || '';
+  const authorAvatar = cleanMediaUrl(src.authorAvatar ?? src.author_avatar)
+    || author?.avatar || user?.avatar
+    || '';
+  const authorId = toText(src.authorId ?? src.author_id ?? src.userId ?? src.user_id)
+    || author?.userId || user?.userId || '';
+  const replyCount = toCount(src.replyCount ?? src.reply_count ?? src.commentCount ?? src.comment_count);
+  const diggCount = toCount(src.diggCount ?? src.digg_count ?? src.likedCount ?? src.liked_count);
+  const isLikedRaw = src.isLiked ?? src.is_liked ?? src.liked;
   return {
     type,
-    id: toText(src.id),
+    kind,
+    id,
+    postId: toText(src.postId ?? src.post_id) || (kind === 'post' ? id : ''),
+    topicId: toText(src.topicId ?? src.topic_id) || (kind === 'topic' ? id : ''),
     title: toText(src.title),
-    text: toText(src.text),
-    authorName: toText(src.authorName),
-    authorAvatar: toText(src.authorAvatar),
-    cover: toText(src.cover),
-    replyCount: toCount(src.replyCount),
-    diggCount: toCount(src.diggCount),
-    createTime: toCount(src.createTime),
-    images: toStringList(src.images),
+    text: toText(src.text ?? src.content),
+    authorName,
+    authorAvatar,
+    author,
+    user,
+    authorId,
+    userId: toText(src.userId ?? src.user_id) || authorId,
+    cover: cleanMediaUrl(src.cover),
+    replyCount,
+    diggCount,
+    likedCount: toCount(src.likedCount ?? src.liked_count ?? diggCount),
+    commentCount: toCount(src.commentCount ?? src.comment_count ?? replyCount),
+    isLiked: toBool(isLikedRaw),
+    liked: toBool(src.liked ?? src.isLiked ?? src.is_liked),
+    createTime: toCount(src.createTime ?? src.create_time ?? src.time),
+    images: toStringList(src.images).map((url) => cleanMediaUrl(url)).filter(Boolean),
     books,
     schema: toText(src.schema),
-    forumId: toText(src.forumId),
+    forumId: toText(src.forumId ?? src.forum_id),
+    forumBookId: toText(src.forumBookId ?? src.forum_book_id ?? src.bookId ?? src.book_id),
+    groupId: toText(src.groupId ?? src.group_id),
+    relativeId: toText(src.relativeId ?? src.relative_id),
+    relativeType: toText(src.relativeType ?? src.relative_type),
+    serviceId: toText(src.serviceId ?? src.service_id),
+    sourceType: toText(src.sourceType ?? src.source_type),
   };
 }
 
@@ -929,9 +1167,13 @@ export function normalizePlazaFeed(raw: unknown): PlazaFeedResult {
       const items = toRawList(cell.items)
         .map(normalizeFeedItem)
         .filter((item): item is FeedItem => !!item);
+      const cellId = toText(cell.cellId ?? cell.cell_id);
+      const cellSubId = toText(cell.cellSubId ?? cell.cell_sub_id);
       return {
         name: toText(cell.name),
         showType: toText(cell.showType),
+        ...(cellId ? { cellId } : {}),
+        ...(cellSubId ? { cellSubId } : {}),
         items,
       };
     })
@@ -963,18 +1205,60 @@ function normalizePostItem(raw: unknown): PostItem | null {
   };
 }
 
-export function normalizePostComment(raw: unknown): PostComment | null {
+function normalizePostCommentReplyTo(raw: unknown): PostCommentReplyTo | null {
   const src = asRecord(raw);
   if (Object.keys(src).length === 0) return null;
   return {
-    id: toText(src.id),
-    text: toText(src.text),
-    authorName: toText(src.authorName),
-    authorAvatar: toText(src.authorAvatar),
-    time: toCount(src.time),
-    likeCount: toCount(src.likeCount),
-    replyCount: toCount(src.replyCount),
-    images: toStringList(src.images),
+    commentId: toText(src.commentId ?? src.comment_id),
+    replyId: toText(src.replyId ?? src.reply_id),
+    userId: toText(src.userId ?? src.user_id),
+    nickname: toText(src.nickname ?? src.nickName ?? src.name),
+    avatar: cleanMediaUrl(src.avatar),
+  };
+}
+
+export function normalizePostComment(raw: unknown): PostComment | null {
+  const src = asRecord(raw);
+  if (Object.keys(src).length === 0) return null;
+  const user = asRecord(src.user);
+  const authorName = toText(src.authorName ?? src.author_name)
+    || toText(src.nickname ?? src.nickName ?? src.name)
+    || toText(user.nickname ?? user.nickName ?? user.name)
+    || '';
+  const authorAvatar = cleanMediaUrl(src.authorAvatar ?? src.author_avatar)
+    || cleanMediaUrl(src.avatar)
+    || cleanMediaUrl(user.avatar ?? user.avatarUrl ?? user.avatar_url);
+  const userId = toText(src.userId ?? src.user_id) || toText(user.userId ?? user.user_id ?? user.id);
+  const likeCount = toCount(src.likeCount ?? src.like_count ?? src.likedCount ?? src.liked_count);
+  const isLikedRaw = src.isLiked ?? src.is_liked ?? src.liked;
+  const replies = toRawList(src.replies)
+    .map(normalizePostComment)
+    .filter((item): item is PostComment => !!item);
+  const id = toText(src.id ?? src.commentId ?? src.comment_id);
+  return {
+    id,
+    commentId: toText(src.commentId ?? src.comment_id) || id,
+    text: toText(src.text ?? src.content),
+    authorName,
+    authorAvatar,
+    userId,
+    user: Object.keys(user).length > 0 ? {
+      userId: toText(user.userId ?? user.user_id ?? user.id),
+      nickname: toText(user.nickname ?? user.nickName ?? user.name),
+      name: toText(user.name ?? user.nickname ?? user.nickName),
+      avatar: cleanMediaUrl(user.avatar ?? user.avatarUrl ?? user.avatar_url),
+    } : undefined,
+    time: toCount(src.time ?? src.createTime ?? src.create_time ?? src.timestamp),
+    likeCount,
+    likedCount: toCount(src.likedCount ?? src.liked_count ?? likeCount),
+    isLiked: toBool(isLikedRaw),
+    liked: toBool(src.liked ?? src.isLiked ?? src.is_liked),
+    replyCount: toCount(src.replyCount ?? src.reply_count),
+    replyTo: normalizePostCommentReplyTo(src.replyTo ?? src.reply_to),
+    replies,
+    images: toStringList(src.images).map((url) => cleanMediaUrl(url)).filter(Boolean),
+    serviceId: toText(src.serviceId ?? src.service_id),
+    bookId: toText(src.bookId ?? src.book_id),
   };
 }
 
@@ -1199,14 +1483,21 @@ export function flattenPlazaItems(cells: PlazaCell[]): FeedItem[] {
   return items;
 }
 
+function pickPlazaPagingCell(cells: PlazaCell[]): PlazaCell | undefined {
+  return cells.find((c) => !!c.cellId && c.items.length > 0) || cells.find((c) => !!c.cellId);
+}
+
 export function plazaStateFromFeed(feed: PlazaFeedResult): PlazaFeedState {
   const rawItems = flattenPlazaItems(feed.cells);
   const items = filterPlazaItems(rawItems);
+  const paging = pickPlazaPagingCell(feed.cells);
   return {
     sessionId: feed.sessionId,
     nextOffset: feed.nextOffset,
     // 整页都被过滤掉但服务端还有下一页时保留 hasMore，交给页面自动续拉
     hasMore: feed.hasMore && rawItems.length > 0,
+    ...(paging?.cellId ? { cellId: paging.cellId } : {}),
+    ...(paging?.cellSubId ? { cellSubId: paging.cellSubId } : {}),
     items,
   };
 }
@@ -1222,11 +1513,16 @@ export function appendPlazaPage(previous: PlazaFeedState, next: PlazaFeedResult)
     return true;
   });
   const filteredOut = rawIncoming.length > 0 && incoming.length === 0;
+  const paging = pickPlazaPagingCell(next.cells);
+  const cellId = previous.cellId || paging?.cellId;
+  const cellSubId = previous.cellSubId || paging?.cellSubId;
   return {
     sessionId: next.sessionId || previous.sessionId,
     nextOffset: next.nextOffset > 0 ? next.nextOffset : previous.nextOffset,
     // 整页被过滤时可继续；纯重复页/空页则停止，避免死循环
     hasMore: next.hasMore && rawIncoming.length > 0 && (appended.length > 0 || filteredOut),
+    ...(cellId ? { cellId } : {}),
+    ...(cellSubId ? { cellSubId } : {}),
     items: [...previous.items, ...appended],
   };
 }
@@ -1344,4 +1640,121 @@ export async function postComments(
 ): Promise<CommentListResult> {
   const raw = await caller<unknown>('postComments', postCommentsParams(params));
   return normalizeCommentList(raw);
+}
+
+export async function postCommentList(
+  params: PostCommentListParams,
+  caller: MessageCaller = call,
+): Promise<CommentListResult> {
+  const raw = await caller<unknown>('postCommentList', postCommentListParams(params));
+  return normalizeCommentList(raw);
+}
+
+export async function postCommentReplies(
+  params: PostCommentRepliesParams,
+  caller: MessageCaller = call,
+): Promise<CommentListResult> {
+  const raw = await caller<unknown>('postCommentReplies', postCommentRepliesParams(params));
+  return normalizeCommentList(raw);
+}
+
+export function normalizePostCommentAddResult(raw: unknown): PostCommentAddResult {
+  const src = asRecord(raw);
+  const rawComment = src.comment ?? src.commentInfo ?? src.comment_info;
+  const comment = rawComment === undefined || rawComment === null ? null : normalizePostComment(rawComment);
+  const commentId = toText(src.commentId ?? src.comment_id ?? src.id) || comment?.id || '';
+  return {
+    ok: src.ok === undefined ? true : toBool(src.ok),
+    commentId,
+    comment,
+  };
+}
+
+export async function postCommentAdd(
+  params: PostCommentAddParams,
+  caller: MessageCaller = call,
+): Promise<PostCommentAddResult> {
+  const raw = await caller<unknown>('postCommentAdd', postCommentAddParams(params));
+  return normalizePostCommentAddResult(raw);
+}
+
+export function normalizePostCommentReplyResult(raw: unknown): PostCommentReplyResult {
+  const src = asRecord(raw);
+  const rawReply = src.reply ?? src.replyInfo ?? src.reply_info;
+  const reply = rawReply === undefined || rawReply === null ? null : normalizePostComment(rawReply);
+  const replyId = toText(src.replyId ?? src.reply_id ?? src.id) || reply?.id || '';
+  const commentId = toText(src.commentId ?? src.comment_id) || reply?.replyTo?.commentId || '';
+  return {
+    ok: src.ok === undefined ? true : toBool(src.ok),
+    commentId,
+    replyId,
+    reply,
+  };
+}
+
+export async function postCommentReply(
+  params: PostCommentReplyParams,
+  caller: MessageCaller = call,
+): Promise<PostCommentReplyResult> {
+  const raw = await caller<unknown>('postCommentReply', postCommentReplyParams(params));
+  return normalizePostCommentReplyResult(raw);
+}
+
+export async function postCommentDelete(
+  params: PostCommentDeleteParams,
+  caller: MessageCaller = call,
+): Promise<PostCommentDeleteResult> {
+  const raw = await caller<unknown>('postCommentDelete', postCommentDeleteParams(params));
+  const src = asRecord(raw);
+  return {
+    deleted: src.deleted === undefined ? true : toBool(src.deleted),
+    commentId: toText(src.commentId ?? src.comment_id) || toText(params.commentId),
+    isReply: src.isReply === undefined ? !!params.isReply : toBool(src.isReply),
+  };
+}
+
+export function normalizePostLikeResult(raw: unknown): PostLikeResult {
+  const src = asRecord(raw);
+  const out: PostLikeResult = {
+    liked: toBool(src.liked ?? src.isLiked ?? src.is_liked),
+  };
+  const likeCount = optCount(src.likeCount ?? src.like_count ?? src.likedCount ?? src.liked_count);
+  const replyCount = optCount(src.replyCount ?? src.reply_count);
+  if (likeCount !== undefined) out.likeCount = likeCount;
+  if (replyCount !== undefined) out.replyCount = replyCount;
+  return out;
+}
+
+export async function postLike(
+  params: PostLikeParams,
+  caller: MessageCaller = call,
+): Promise<PostLikeResult> {
+  const raw = await caller<unknown>('postLike', postLikeParams(params));
+  return normalizePostLikeResult(raw);
+}
+
+export function normalizePostCommentLikeResult(raw: unknown): PostCommentLikeResult {
+  const src = asRecord(raw);
+  return { liked: toBool(src.liked ?? src.isLiked ?? src.is_liked) };
+}
+
+export async function postCommentLike(
+  params: PostCommentLikeParams,
+  caller: MessageCaller = call,
+): Promise<PostCommentLikeResult> {
+  const raw = await caller<unknown>('postCommentLike', postCommentLikeParams(params));
+  return normalizePostCommentLikeResult(raw);
+}
+
+export function normalizeUserFollowResult(raw: unknown): UserFollowResult {
+  const src = asRecord(raw);
+  return { followed: toBool(src.followed ?? src.following ?? src.isFollowed ?? src.is_followed) };
+}
+
+export async function userFollow(
+  params: UserFollowParams,
+  caller: MessageCaller = call,
+): Promise<UserFollowResult> {
+  const raw = await caller<unknown>('userFollow', userFollowParams(params));
+  return normalizeUserFollowResult(raw);
 }

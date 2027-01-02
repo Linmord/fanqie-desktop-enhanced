@@ -675,6 +675,36 @@ test('plazaStateFromFeed / appendPlazaPage：hasMore 且 items 非空才可继�
   assert.equal(canLoadMorePlaza(null), false);
 });
 
+test('广场翻页：保留 cellId/cellSubId 供 plazaMore 续拉下一页', () => {
+  const post = (id) => ({ type: 'post', id, title: '', text: '', authorName: '', authorAvatar: '', cover: '', replyCount: 0, diggCount: 0, createTime: 0, images: [], books: [], schema: '', forumId: '' });
+  const feed = normalizePlazaFeed({
+    sessionId: 's1',
+    nextOffset: 12,
+    hasMore: true,
+    cells: [
+      { name: '猜你喜欢', showType: '339', cellId: 'c1', cellSubId: '0', items: [post('p1')] },
+      { name: 'banner', showType: '100', cellId: 'c-banner', items: [] },
+    ],
+  });
+  assert.equal(feed.cells[0].cellId, 'c1');
+  assert.equal(feed.cells[0].cellSubId, '0');
+  const state = plazaStateFromFeed(feed);
+  assert.equal(state.cellId, 'c1');
+  assert.equal(state.cellSubId, '0');
+  const next = appendPlazaPage(state, {
+    sessionId: '',
+    nextOffset: 24,
+    hasMore: true,
+    cells: [{ name: '猜你喜欢', showType: '339', cellId: 'c1', cellSubId: '0', items: [post('p2')] }],
+  });
+  assert.equal(next.cellId, 'c1');
+  assert.equal(next.cellSubId, '0');
+  assert.deepEqual(
+    plazaMoreParams({ sessionId: state.sessionId, nextOffset: state.nextOffset, cellId: state.cellId, cellSubId: state.cellSubId }),
+    { sessionId: 's1', nextOffset: 12, cellId: 'c1', cellSubId: '0' },
+  );
+});
+
 test('filterPlazaItems：丢弃 banner、空书单/空占位话题，保留帖子与有书书单', () => {
   const base = {
     title: '', text: '', authorName: '', authorAvatar: '', cover: '',
@@ -1012,9 +1042,10 @@ test('路由与导航接线：/messages 与 /plaza 子路由、Layout 入口与�
   ]) {
     assert.ok(app.includes(route), `App.tsx 应注册路由 ${route}`);
   }
+  assert.ok(app.includes('to="/#plaza"'), '旧 /plaza 路由重定向到发现页广场区块');
   const layout = readSource('src/components/Layout/index.tsx');
   assert.ok(layout.includes("to: '/messages'"));
-  assert.ok(layout.includes("to: '/plaza'"));
+  assert.ok(!layout.includes("to: '/plaza'"), '侧栏已去掉 /plaza 单列入口，广场并入发现页');
   assert.ok(layout.includes('sidebar-item-badge'));
   assert.ok(layout.includes('messageCenter'));
   assert.ok(layout.includes('30000'));

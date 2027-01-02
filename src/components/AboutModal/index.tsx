@@ -215,6 +215,7 @@ export default function AboutModal({ open, onClose }: Props) {
           <p className="about-desc">
             基于 Go 网关构建的第三方番茄小说客户端，支持小说、漫画、短剧、听书与离线缓存。
             前端与网关均开源，桌面端和浏览器可共用同一套服务，专注干净、流畅的阅读体验。
+            版本号对齐番茄小说 APP v7.5.1。
           </p>
         </header>
 

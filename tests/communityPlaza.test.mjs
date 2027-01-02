@@ -842,7 +842,7 @@ test('communityApi 调用方法名与参数正确，并归一化返回值', asyn
 
 // ---- 页面接线 ----
 
-test('路由与入口接线：/community 五个路由、侧栏与书架入口存在，旧 /plaza 未删除', () => {
+test('路由与入口接线：/community 五个路由、侧栏只保留一个社区广场，旧 /plaza 保留路由并重定向', () => {
   const app = read('src/App.tsx');
   assert.match(app, /path="\/community"/);
   assert.match(app, /path="\/community\/post\/:postId"/);
@@ -855,7 +855,9 @@ test('路由与入口接线：/community 五个路由、侧栏与书架入口存
 
   const layout = read('src/components/Layout/index.tsx');
   assert.match(layout, /to: '\/community'/);
-  assert.match(layout, /to: '\/plaza'/);
+  assert.ok(!layout.includes("to: '/plaza'"), '侧栏不再单列 /plaza 广场入口');
+  assert.match(layout, /label: '社区广场'/);
+  assert.ok(!layout.includes("label: '广场'"), '侧栏不再单列 label 为「广场」的入口');
 
   const bookshelf = read('src/pages/Bookshelf/index.tsx');
   assert.match(bookshelf, /shelf-community-card/);
@@ -880,9 +882,9 @@ test('路由与入口接线：/community 五个路由、侧栏与书架入口存
   assert.match(card, /cm-card-forum/);
 
   const searchPage = read('src/pages/Community/CommunitySearch.tsx');
-  assert.match(searchPage, /searchCommunity/);
-  assert.match(searchPage, /communityForumPath/);
-  assert.match(searchPage, /communityPostPath/);
+  assert.match(searchPage, /communityTopicSearch/);
+  assert.match(searchPage, /SearchTabCard/);
+  assert.match(searchPage, /search-tab-grid is-community/);
   assert.match(searchPage, /社区搜索/);
 
   const topicPage = read('src/pages/Community/TopicDetail.tsx');

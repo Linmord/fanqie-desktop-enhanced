@@ -1,12 +1,29 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeftOutlined, CloudDownloadOutlined, CustomerServiceOutlined, DeleteOutlined,
+  ArrowLeftOutlined, CloudDownloadOutlined, CustomerServiceOutlined, DeleteOutlined, RightOutlined, StarFilled,
 } from '@ant-design/icons';
 import InlineLoading from '@/components/InlineLoading';
 import BookBadges from '@/components/BookBadges';
+import NameAvatar from '@/components/NameAvatar';
+import SafeImage from '@/components/SafeImage';
 import { humanizeError } from '@/utils/toast';
 import { imageSrc } from '@/utils/image';
+import { bookStatBadges } from '@/utils/bookMeta';
+import {
+  formatReviewCount,
+  normalizeReviewPage,
+  normalizeReviewSummary,
+  reviewCountOf,
+  summaryScoreText,
+} from '@/utils/reviewFormat';
+import {
+  HOT_REVIEW_PREVIEW_LIMIT,
+  hotReviewPreviewItems,
+  hotReviewTotalSuffix,
+  reviewPreviewThumbnails,
+  reviewStarCount,
+} from '@/utils/reviewPreview';
 import * as api from '@/services/api';
 import { loadCatalog, peekCatalog } from '@/services/catalog';
 import { loadDramaAdaptations, type DramaAdaptation } from '@/services/dramaAdaptations';
@@ -21,7 +38,7 @@ import {
   COMIC_QUALITY_OPTIONS, normalizeComicQuality, readComicDownloadQuality, writeComicDownloadQuality,
 } from '@/services/downloadPrefs';
 import { taskSpeedText } from '@/services/downloadMetrics';
-import type { Book, Chapter, ComicQuality, OfflineItem } from '@/types';
+import type { Book, BookReview, BookReviewSummary, Chapter, ComicQuality, OfflineItem } from '@/types';
 
 // 统一走 humanizeError：不把接口地址和 tcp 细节甩给用户
 const errText = (e: unknown) => humanizeError(e, '操作失败');
@@ -58,6 +75,12 @@ export default function BookDetail() {
   const [adaptations, setAdaptations] = useState<DramaAdaptation[]>([]);
   const [adaptationLoading, setAdaptationLoading] = useState(true);
   const [adaptationKind, setAdaptationKind] = useState<'comic' | 'live' | 'ai' | 'audio' | ''>('');
+  // 书评只读预览：RPC 不可用/失败时仅显示一行轻提示，不影响详情页其它功能
+  const [reviewSummary, setReviewSummary] = useState<BookReviewSummary | null>(null);
+  const [hotReviews, setHotReviews] = useState<BookReview[]>([]);
+  const [reviewLoading, setReviewLoading] = useState(true);
+  const [reviewUnavailable, setReviewUnavailable] = useState(false);
+  const [reviewTotal, setReviewTotal] = useState<number | null>(null);
   const [otherExpanded, setOtherExpanded] = useState(false);
   const [seriesExpanded, setSeriesExpanded] = useState(false);
   const [gridColumns, setGridColumns] = useState(8);
@@ -241,6 +264,50 @@ export default function BookDetail() {
       .finally(() => {
         if (alive) setAdaptationLoading(false);
       });
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+
+  useEffect(() => {
+    if (!id) {
+      setReviewSummary(null);
+      setHotReviews([]);
+      setReviewLoading(false);
+      setReviewUnavailable(false);
+      setReviewTotal(null);
+      return;
+    }
+    let alive = true;
+    setReviewSummary(null);
+    setHotReviews([]);
+    setReviewLoading(true);
+    setReviewUnavailable(false);
+    setReviewTotal(null);
+    const summaryTask = api
+      .bookReviewSummary(id)
+      .then((res) => {
+        if (alive) setReviewSummary(normalizeReviewSummary(res));
+      })
+      .catch(() => {
+        if (alive) setReviewSummary(null);
+      });
+    const reviewsTask = api
+      .bookReviews(id, 'all', '', 3)
+      .then((res) => {
+        if (!alive) return;
+        const page = normalizeReviewPage(res);
+        setHotReviews(page.items.slice(0, 3));
+        setReviewTotal(page.total);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setHotReviews([]);
+        setReviewUnavailable(true);
+      });
+    void Promise.allSettled([summaryTask, reviewsTask]).finally(() => {
+      if (alive) setReviewLoading(false);
+    });
     return () => {
       alive = false;
     };
@@ -494,6 +561,14 @@ export default function BookDetail() {
     );
   })();
 
+  const statBadges = bookStatBadges(book);
+  const summaryScore = !book.score ? summaryScoreText(reviewSummary) : '';
+  const reviewCount =
+    reviewCountOf(reviewSummary) ?? (typeof book.scoreCount === 'number' ? book.scoreCount : null);
+  const reviewCountText = formatReviewCount(reviewCount);
+  const hasHeaderReview = Boolean(summaryScore || reviewCountText);
+  const reviewDistNote = typeof reviewSummary?.distNote === 'string' ? reviewSummary.distNote.trim() : '';
+
   return (
     <div ref={contentRef}>
       {backBar}
@@ -515,7 +590,16 @@ export default function BookDetail() {
         <div className="detail-info">
           <h1 className="detail-title">{book.title}</h1>
           <div className="detail-meta">
-            <span>{book.author}</span>
+            {book.author ? (
+              <button
+                type="button"
+                className="detail-author-link"
+                title={`搜索作者 ${book.author}`}
+                onClick={() => nav(`/search?q=${encodeURIComponent(book.author)}`)}
+              >
+                {book.author}
+              </button>
+            ) : null}
             <span>{book.category}</span>
             <span>{book.status}</span>
             {book.audio && <span>有声书</span>}
@@ -523,6 +607,29 @@ export default function BookDetail() {
               <span>{(book.wordCount / 10000).toFixed(1)}万字</span>
             )}
           </div>
+          {(statBadges.length > 0 || hasHeaderReview) && (
+            <div className="detail-stats">
+              {statBadges.map((item) => (
+                <span key={item.key} className={`detail-stat detail-stat-${item.key}`}>
+                  {item.text}
+                </span>
+              ))}
+              {summaryScore && (
+                <span className="detail-stat detail-stat-score">评分 {summaryScore}</span>
+              )}
+              {reviewCountText && (
+                <span className="detail-stat detail-stat-review-count">{reviewCountText}</span>
+              )}
+            </div>
+          )}
+          {reviewDistNote && (
+            <p
+              className="detail-score-note reviews-dist-note"
+              data-dist-available={reviewSummary?.distAvailable === true ? 'true' : 'false'}
+            >
+              {reviewDistNote}
+            </p>
+          )}
           <p className="detail-desc">{book.description}</p>
           <div className="detail-actions">
             <button className="btn-primary" onClick={startReading}>
@@ -607,6 +714,75 @@ export default function BookDetail() {
           {offlineErr && <p className="offline-hint error">{offlineErr}</p>}
         </div>
       </div>
+
+      <section className="review-preview review-preview-compact" aria-label="热门书评">
+        <div className="review-preview-head">
+          <h2 className="section-title review-preview-title">热门书评</h2>
+          {!reviewLoading && !reviewUnavailable && hotReviews.length > 0 && (
+            <button
+              type="button"
+              className="review-more-link review-more-compact"
+              onClick={() => nav(`/book/${encodeURIComponent(book.id)}/reviews`)}
+            >
+              展开全部书评{hotReviewTotalSuffix(reviewTotal)} <RightOutlined />
+            </button>
+          )}
+        </div>
+        {reviewLoading ? (
+          <ul className="review-mini-list" aria-label="正在加载热门书评" aria-busy="true">
+            {Array.from({ length: 3 }, (_, index) => (
+              <li className="review-mini-item review-mini-skeleton" key={index}>
+                <span className="review-mini-skeleton-avatar skeleton-cover" />
+                <span className="review-mini-main">
+                  <span className="skeleton-line short" />
+                  <span className="skeleton-line" />
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : reviewUnavailable ? (
+          <p className="review-mini-note">书评暂不可用</p>
+        ) : hotReviews.length === 0 ? (
+          <p className="review-mini-note">暂无书评</p>
+        ) : (
+          <ul className="review-mini-list">
+            {hotReviewPreviewItems(hotReviews, HOT_REVIEW_PREVIEW_LIMIT).map((review) => {
+              const name = review.user?.name?.trim() || '匿名读者';
+              const stars = reviewStarCount(review.stars);
+              const thumb = reviewPreviewThumbnails(review, 1)[0] || '';
+              const openAll = () => nav(`/book/${encodeURIComponent(book.id)}/reviews`);
+              return (
+                <li key={review.id}>
+                  <button
+                    type="button"
+                    className="review-mini-item"
+                    title={review.content}
+                    onClick={openAll}
+                  >
+                    <NameAvatar name={name} src={review.user?.avatar || ''} size={26} className="review-mini-avatar" />
+                    <span className="review-mini-main">
+                      <span className="review-mini-top">
+                        <span className="review-mini-name">{name}</span>
+                        {stars > 0 && (
+                          <span className="review-mini-stars" aria-label={`${stars} 星`}>
+                            <StarFilled aria-hidden /> {stars}
+                          </span>
+                        )}
+                      </span>
+                      <span className="review-mini-content">{review.content}</span>
+                    </span>
+                    {thumb && (
+                      <span className="review-mini-thumb">
+                        <SafeImage src={thumb} alt="" />
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       {adaptationLoading && adaptations.length === 0 && (
         <>

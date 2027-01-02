@@ -15,7 +15,8 @@ import {
   type CircleInfo,
   type CircleSort,
 } from '@/services/circlesApi';
-import { errorText, feedItemKey } from '@/services/messagesApi';
+import { communityPostPath, communityTopicPath } from '@/services/communityApi';
+import { errorText, feedItemKey, type FeedItem } from '@/services/messagesApi';
 
 const SORT_OPTIONS: { value: CircleSort; label: string }[] = [
   { value: 'recommend', label: '推荐' },
@@ -117,9 +118,21 @@ export default function CirclePage() {
     setSort(next);
   };
 
-  const openPost = (id: string) => {
-    if (!id) return;
-    nav(`/plaza/post/${encodeURIComponent(id)}`, { state: { fromCircle: true } });
+  const openPost = (item: FeedItem) => {
+    const kind = item.kind || item.type;
+    if (kind === 'topic') {
+      const topicId = item.topicId || item.id;
+      if (topicId) nav(communityTopicPath(topicId), { state: { fromCircle: true } });
+      return;
+    }
+    const postId = item.postId || item.id;
+    if (!postId) return;
+    nav(communityPostPath(postId), {
+      state: {
+        fromCircle: true,
+        bookId: item.forumBookId || item.books[0]?.id || '',
+      },
+    });
   };
 
   const loadMore = async () => {
@@ -212,17 +225,23 @@ export default function CirclePage() {
       ) : feed ? (
         <>
           <div className="pl-feed circle-feed">
-            {feed.items.map((item, index) => (
-              <FeedPostCard
-                key={`${feedItemKey(item)}:${index}`}
-                item={item}
-                tone={index}
-                clickable={item.type === 'post' && !!item.id}
-                onOpen={() => openPost(item.id)}
-                titleFallback="圈子动态"
-                authorFallback="圈友"
-              />
-            ))}
+            {feed.items.map((item, index) => {
+              const kind = item.kind || item.type;
+              const clickable = kind === 'topic'
+                ? !!(item.topicId || item.id)
+                : !!(item.postId || item.id);
+              return (
+                <FeedPostCard
+                  key={`${feedItemKey(item)}:${index}`}
+                  item={item}
+                  tone={index}
+                  clickable={clickable}
+                  onOpen={() => openPost(item)}
+                  titleFallback="圈子动态"
+                  authorFallback="圈友"
+                />
+              );
+            })}
           </div>
           <div className="mp-list-footer">
             {moreError && (

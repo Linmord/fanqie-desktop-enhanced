@@ -2,8 +2,76 @@
 
 /** 后端能力，由 fanqie-server 的 WebSocket 实现（src/services/ws.ts） */
 interface NativeAPI {
-  search(query: string, page?: number): Promise<import('./types').SearchResult>;
+  search(query: string, page?: number, type?: import('./types').SearchTabType | string): Promise<import('./types').SearchResult>;
   bookDetail(bookId: string): Promise<import('./types').Book | null>;
+  /** 书籍评分摘要（Go 阶段3 新增；旧服务端没有时前端优雅降级） */
+  bookReviewSummary?(bookId: string): Promise<import('./types').BookReviewSummary>;
+  /** 书籍书评列表（只读分页） */
+  bookReviews?(
+    bookId: string,
+    sort?: import('./types').BookReviewSort,
+    cursor?: string,
+    count?: number,
+  ): Promise<import('./types').BookReviewsResult>;
+  /** 书评点赞/取消点赞（写接口） */
+  bookReviewLike?(bookId: string, reviewId: string, liked: boolean): Promise<import('./types').BookReviewLikeResult>;
+  /** 书评回复列表（分页） */
+  bookReviewReplies?(
+    reviewId: string,
+    cursor?: string,
+    count?: number,
+    bookId?: string,
+  ): Promise<import('./types').BookReviewRepliesResult>;
+  /** 用户主页资料（userId 空表示本人） */
+  userProfile?(userId?: string): Promise<import('./types').UserProfile>;
+  /** 用户书架（分页 + 分类 filters） */
+  userBookshelf?(
+    userId?: string,
+    cursor?: string,
+    count?: number,
+    tabName?: string,
+  ): Promise<import('./types').UserBookshelfResult>;
+  /** 用户点评列表 */
+  userReviews?(
+    userId?: string,
+    cursor?: string,
+    count?: number,
+  ): Promise<import('./types').UserReviewsResult>;
+  /** 当前账号已同步/已订阅的圈子 */
+  circleSync?(cursor?: string, count?: number): Promise<import('./types').CircleSyncResult>;
+  /** APP 7.5.1 分类搜索（综合/社区/短剧/漫剧/漫画/听书/书籍/全文/用户） */
+  searchTab?(params: {
+    query: string;
+    tab?: string;
+    offset?: number;
+    passback?: string;
+    count?: number;
+  }): Promise<import('./types').SearchTabResult>;
+  /** 作者主页（资料 + 作品分页） */
+  authorProfile?(params: {
+    userId: string;
+    offset?: number;
+    count?: number;
+  }): Promise<import('./types').AuthorProfileResult>;
+  /** 用户主页内容 tab（reviews/creation/discussion/author） */
+  userProfileTab?(params: {
+    userId: string;
+    tab?: string;
+    cursor?: string;
+    count?: number;
+  }): Promise<import('./types').UserProfileTabResult>;
+  /** userProfileTab 的 creation 快捷别名 */
+  userCreation?(userId: string, cursor?: string, count?: number): Promise<import('./types').UserProfileTabResult>;
+  /** userProfileTab 的 discussion 快捷别名 */
+  userDiscussion?(userId: string, cursor?: string, count?: number): Promise<import('./types').UserProfileTabResult>;
+  /** 听书频道信息流（首次 offset=0；翻页需带上一页 cellId 等） */
+  audioFeed?(params: {
+    offset?: number;
+    cellId?: string;
+    planId?: string;
+    sessionId?: string;
+    algoType?: number;
+  }): Promise<import('./types').AudioFeedResult>;
   chapters(bookId: string): Promise<import('./types').Chapter[]>;
   chapterContent(itemId: string, force?: boolean, comicQuality?: import('./types').ComicQuality): Promise<import('./types').ChapterContent>;
   commentStats(itemId: string): Promise<Record<string, number>>;

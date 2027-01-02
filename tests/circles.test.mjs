@@ -114,6 +114,7 @@ test('normalizeCircleCategory / normalizeCircleInfo：缺失字段安全降级�
   });
   assert.deepEqual(info, {
     id: 'f1',
+    forumId: 'f1',
     name: '圈名',
     avatar: 'https://img.example.test/a.png?x=1&y=2',
     description: '简介',
@@ -452,9 +453,16 @@ test('圈子前端源码冒烟：路由、入口、详情圈子卡片、排序�
   assert.match(app, /path="\/circles"/);
   assert.match(app, /path="\/circle\/:forumId"/);
 
-  assert.match(layout, /to: '\/circles'[\s\S]*?label: '圈子'/);
-  assert.match(bookshelf, /shelf-circles-entry/);
-  assert.match(bookshelf, /nav\('\/circles'\)/);
+  // 侧栏不再单列圈子入口；圈子合并进书架页「圈子」Tab
+  assert.ok(!layout.includes("to: '/circles'"), '侧栏不再单列 /circles 圈子入口');
+  assert.match(bookshelf, /CirclesTab/);
+  assert.match(bookshelf, /onClick=\{\(\) => setTab\('circle'\)\}/);
+  const circlesTab = read('src/pages/Bookshelf/CirclesTab.tsx');
+  assert.match(circlesTab, /api\.circleSync\(/);
+  assert.match(circlesTab, /暂未加入圈子/);
+  assert.match(circlesTab, /shelf-circle-more-tile/);
+  assert.match(circlesTab, /nav\('\/circles'\)/);
+  assert.match(circlesTab, /circleFeed\(/);
 
   assert.match(postDetail, /forumStatsText\(post\)/);
   assert.match(postDetail, /circlePath\(post\.forumId\)/);
@@ -476,7 +484,7 @@ test('圈子前端源码冒烟：路由、入口、详情圈子卡片、排序�
   assert.match(circles, /circleList\(/);
   assert.match(circles, /readCircleListCache/);
   assert.match(circles, /writeCircleListCache/);
-  assert.match(circles, /circleDiscoveryMeta/);
+  assert.match(circles, /circleCardMeta/);
   assert.match(circles, /circlePath/);
   assert.match(circles, /我订阅的/);
   assert.match(circles, /暂不支持订阅/);

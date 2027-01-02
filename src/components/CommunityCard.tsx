@@ -1,6 +1,8 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { HeartOutlined, MessageOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
 import NameAvatar from '@/components/NameAvatar';
+import { userProfilePath } from '@/utils/reviewInteractions';
 import SafeImage from '@/components/SafeImage';
 import { textCover } from '@/services/messagesApi';
 import {
@@ -53,6 +55,33 @@ function HighlightText({ text, query }: { text: string; query?: string }) {
   }
   if (from < source.length) parts.push(source.slice(from));
   return <>{parts}</>;
+}
+
+/** 作者头像+昵称：有真实 userId 时可点击跳转 /user/:userId（不触发卡片打开） */
+function AuthorMeta({ item }: { item: CommunityCardData }) {
+  const nav = useNavigate();
+  if (!item.authorName) return <span className="cm-meta-spacer" />;
+  const authorId = String(item.userId || item.authorId || '').trim();
+  const inner = (
+    <>
+      <NameAvatar name={item.authorName} src={item.authorAvatar} size={18} />
+      <span>{item.authorName}</span>
+    </>
+  );
+  if (!authorId) return <span className="pl-post-author">{inner}</span>;
+  return (
+    <button
+      type="button"
+      className="pl-post-author cm-author-link"
+      onClick={(event) => {
+        event.stopPropagation();
+        nav(userProfilePath(authorId));
+      }}
+      aria-label={`查看 ${item.authorName} 的主页`}
+    >
+      {inner}
+    </button>
+  );
 }
 
 function topicPostCount(item: CommunityCardData): number {
@@ -150,12 +179,7 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
             </ul>
           )}
           <footer className="pl-post-meta">
-            {item.authorName ? (
-              <span className="pl-post-author">
-                <NameAvatar name={item.authorName} src={item.authorAvatar} size={18} />
-                <span>{item.authorName}</span>
-              </span>
-            ) : <span className="cm-meta-spacer" />}
+            <AuthorMeta item={item} />
             <span className="pl-post-engage">
               {searchTopic && (posts > 0 || showDiscuss) && (
                 <span className="cm-topic-search-stats">
@@ -208,12 +232,7 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
           )}
           {text && <p className="cm-desc">{text}</p>}
           <footer className="pl-post-meta">
-            {item.authorName ? (
-              <span className="pl-post-author">
-                <NameAvatar name={item.authorName} src={item.authorAvatar} size={18} />
-                <span>{item.authorName}</span>
-              </span>
-            ) : <span className="cm-meta-spacer" />}
+            <AuthorMeta item={item} />
             <span className="pl-post-engage">
               <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
               {item.replyCount > 0 && (
@@ -263,12 +282,7 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
             </div>
           )}
           <footer className="pl-post-meta">
-            {item.authorName ? (
-              <span className="pl-post-author">
-                <NameAvatar name={item.authorName} src={item.authorAvatar} size={18} />
-                <span>{item.authorName}</span>
-              </span>
-            ) : <span className="cm-meta-spacer" />}
+            <AuthorMeta item={item} />
             <span className="pl-post-engage">
               <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
             </span>
@@ -309,12 +323,7 @@ export default function CommunityCard({ item, tone = 0, clickable = false, onOpe
           </div>
         )}
         <footer className="pl-post-meta">
-          {item.authorName ? (
-            <span className="pl-post-author">
-              <NameAvatar name={item.authorName} src={item.authorAvatar} size={18} />
-              <span>{item.authorName}</span>
-            </span>
-          ) : <span className="cm-meta-spacer" />}
+          <AuthorMeta item={item} />
           <span className="pl-post-engage">
             <span aria-label={`点赞 ${item.diggCount}`}><HeartOutlined /> {formatCommunityCount(item.diggCount)}</span>
           </span>

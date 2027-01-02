@@ -2970,6 +2970,40 @@ body.drama-fullscreen .sidebar-recent-body {
   opacity: 0.7;
 }
 
+/* v7.5.1 R2：左下切换账号按钮不带头像，图标 + 昵称（窄宽仅图标） */
+.account-btn.account-switch-btn {
+  min-height: 36px;
+  box-sizing: border-box;
+}
+
+.account-switch-btn .account-switch-icon {
+  font-size: 16px;
+  color: var(--text-secondary);
+  opacity: 1;
+  line-height: 1;
+}
+
+.account-switch-btn:hover .account-switch-icon {
+  color: var(--accent);
+}
+
+.account-switch-btn[aria-busy="true"] {
+  opacity: 0.75;
+}
+
+@media (max-width: 820px) {
+  .sidebar-account > .account-btn.account-switch-btn {
+    width: 100%;
+    min-height: 36px;
+    padding: 7px 0;
+    justify-content: center;
+  }
+
+  .account-switch-btn .account-switch-icon {
+    font-size: 17px;
+  }
+}
+
 .account-menu-option {
   display: flex;
   align-items: center;

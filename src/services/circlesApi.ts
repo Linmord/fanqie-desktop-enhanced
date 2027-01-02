@@ -67,6 +67,7 @@ export interface CircleCategory {
 
 export interface CircleInfo {
   id: string;
+  forumId?: string;
   name: string;
   avatar: string;
   description: string;
@@ -156,11 +157,13 @@ export function normalizeCircleCategory(raw: unknown): CircleCategory | null {
 export function normalizeCircleInfo(raw: unknown): CircleInfo | null {
   const src = asRecord(raw);
   if (Object.keys(src).length === 0) return null;
-  const id = toText(src.id);
+  const id = toText(src.id) || toText(src.forumId ?? src.forum_id);
+  const forumId = toText(src.forumId ?? src.forum_id) || id;
   const name = toText(src.name) || toText(src.title);
   if (!id && !name) return null;
   return {
     id,
+    forumId,
     name,
     avatar: cleanMediaUrl(src.avatar ?? src.cover),
     description: toText(src.description) || toText(src.intro),

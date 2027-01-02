@@ -11,10 +11,10 @@ import NameAvatar from '@/components/NameAvatar';
 import SubpageHeader from '@/components/SubpageHeader';
 import {
   appendCircleListPage,
-  circleDiscoveryMeta,
   circleDisplayName,
   circleList,
   circlePath,
+  formatCompactCount,
   clearCircleListCache,
   FALLBACK_CIRCLE_CATEGORIES,
   readCircleListCache,
@@ -25,12 +25,25 @@ import { errorText } from '@/services/messagesApi';
 
 type CircleTab = 'all' | 'subscribed';
 
+function circleCardMeta(circle: {
+  memberCount: number;
+  postCount: number;
+  discussionCount: number;
+}): string {
+  const parts: string[] = [];
+  if (circle.memberCount > 0) parts.push(`${formatCompactCount(circle.memberCount)} 成员`);
+  if (circle.postCount > 0) parts.push(`${formatCompactCount(circle.postCount)} 帖子`);
+  if (circle.discussionCount > 0) parts.push(`${formatCompactCount(circle.discussionCount)} 讨论`);
+  return parts.join(' · ');
+}
+
 export default function CirclesPage() {
   const nav = useNavigate();
   const location = useLocation();
 
   const [tab, setTab] = useState<CircleTab>('all');
-  const [category, setCategory] = useState('');
+  // 默认进入「我订阅的」，与 APP 圈子页保持一致
+  const [category, setCategory] = useState('mine');
   const [list, setList] = useState<CircleListResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -116,7 +129,11 @@ export default function CirclesPage() {
     setTab(next);
   };
 
-  const categories = list && list.categories.length > 0 ? list.categories : FALLBACK_CIRCLE_CATEGORIES;
+  const categories = useMemo(() => {
+    const base = list && list.categories.length > 0 ? list.categories : FALLBACK_CIRCLE_CATEGORIES;
+    const mine = base.find((item) => item.id === 'mine');
+    return mine ? [mine, ...base.filter((item) => item.id !== 'mine')] : base;
+  }, [list]);
   const requestedCategory = category && categories.some((item) => item.id === category) ? category : '';
   const selectedCategory = list?.selectedCategory
     && categories.some((item) => item.id === list.selectedCategory)
@@ -139,9 +156,10 @@ export default function CirclesPage() {
     ));
   }, [list, query]);
 
-  const openCircle = (id: string) => {
-    if (!id) return;
-    nav(circlePath(id), { state: { fromCircles: true } });
+  const openCircle = (circle: { id: string; forumId?: string; name: string; avatar: string }) => {
+    const forumId = circle.forumId || circle.id;
+    if (!forumId) return;
+    nav(circlePath(forumId), { state: { fromCircles: true } });
   };
 
   const loadMore = async () => {
@@ -154,7 +172,7 @@ export default function CirclesPage() {
     setMoreError('');
     try {
       const res = await circleList({
-        category: category || current.selectedCategory || undefined,
+        category: activeCategory || current.selectedCategory || undefined,
         cursor: current.cursor,
         limit: 20,
       });
@@ -183,7 +201,7 @@ export default function CirclesPage() {
     <div className="mp-page pl-page circle-page">
       <SubpageHeader
         title="圈子"
-        subtitle="当前仅支持浏览，暂不支持订阅圈子"
+        subtitle="发现并进入感兴趣的圈子"
         onBack={goBack}
         extra={(
           <button
@@ -296,14 +314,15 @@ export default function CirclesPage() {
                   ) : (
                     <div className="circle-list">
                       {filteredCircles.map((circle) => {
-                        const meta = circleDiscoveryMeta(circle);
+                        const meta = circleCardMeta(circle);
+                        const forumId = circle.forumId || circle.id;
                         return (
                           <button
-                            key={circle.id || circle.name}
+                            key={forumId || circle.name}
                             type="button"
-                            className={`circle-list-item${circle.id ? '' : ' disabled'}`}
-                            disabled={!circle.id}
-                            onClick={() => openCircle(circle.id)}
+                            className={`circle-list-item${forumId ? '' : ' disabled'}`}
+                            disabled={!forumId}
+                            onClick={() => openCircle(circle)}
                           >
                             <NameAvatar
                               name={circle.name || '圈'}

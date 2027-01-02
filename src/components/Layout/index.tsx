@@ -6,8 +6,6 @@ import {
   SearchOutlined,
   BookOutlined,
   MessageOutlined,
-  CompassOutlined,
-  UsergroupAddOutlined,
   FireOutlined,
   UserOutlined,
   DesktopOutlined,
@@ -19,7 +17,6 @@ import {
   DownOutlined,
   AppstoreOutlined,
   CloseOutlined,
-  DownloadOutlined,
   UserAddOutlined,
   LogoutOutlined,
   SwapOutlined,
@@ -55,16 +52,18 @@ const appearanceIcon = {
   dark: <MoonOutlined />,
 };
 
+// 主导航只放聚合后的核心入口：听书榜并入「发现」；广场内容融合进「发现」、侧栏只留「社区广场」；
+// 下载统一从左下「下载任务」面板进入（面板里的「打开下载页」仍跳 /downloads）。
 const navItems = [
   { to: '/', icon: <HomeOutlined />, label: '发现' },
+  { to: '/categories', icon: <AppstoreOutlined />, label: '书城' },
   { to: '/search', icon: <SearchOutlined />, label: '搜索' },
   // 历史并进了书架页的选项卡，导航里不再单独占一项
   { to: '/bookshelf', icon: <BookOutlined />, label: '书架' },
-  { to: '/circles', icon: <UsergroupAddOutlined />, label: '圈子' },
-  { to: '/downloads', icon: <DownloadOutlined />, label: '下载' },
+  // 圈子入口已合并进书架页的「圈子」Tab，侧栏不再单列
   { to: '/messages', icon: <MessageOutlined />, label: '消息' },
   { to: '/community', icon: <FireOutlined />, label: '社区广场' },
-  { to: '/plaza', icon: <CompassOutlined />, label: '广场' },
+  { to: '/user', icon: <UserOutlined />, label: '我的' },
 ];
 
 const tabKindLabel: Record<SidebarTabKind, string> = {
@@ -560,21 +559,28 @@ export default function Layout() {
               overlayClassName="account-dropdown"
             >
               <button
-                className="account-btn"
+                type="button"
+                className="account-btn account-switch-btn"
                 aria-busy={!!accountBusy}
-                title={`${user.name}${accounts.length > 1 ? ` · ${accounts.length} 个账号` : ''}`}
+                aria-label="切换账号"
+                title="切换账号"
               >
-                <Avatar size={28} src={user.avatar || undefined} icon={<UserOutlined />} />
+                <SwapOutlined className="account-switch-icon" aria-hidden />
                 <span className="account-name">
                   {accountBusy && accountBusy !== 'logout' ? '切换中…' : user.name}
                 </span>
                 {user.isVip && <span className="vip-badge">VIP</span>}
-                <SwapOutlined className="account-switch-icon" />
               </button>
             </Dropdown>
           ) : (
-            <button className="account-btn" onClick={openLogin}>
-              <Avatar size={28} icon={<UserOutlined />} />
+            <button
+              type="button"
+              className="account-btn account-switch-btn account-login-btn"
+              onClick={openLogin}
+              aria-label="登录番茄账号"
+              title="登录番茄账号"
+            >
+              <UserOutlined className="account-switch-icon" aria-hidden />
               <span className="account-name">登录番茄账号</span>
             </button>
           ))}
