@@ -762,7 +762,7 @@ const RANK_GROUP_LABELS: Record<RankBoardGroupKey, string> = {
   manju: '漫剧',
   audio: '听书',
   short: '短篇',
-  home: '书城首页',
+  home: '首页',
   other: '其他',
 };
 

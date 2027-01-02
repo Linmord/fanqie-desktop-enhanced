@@ -519,6 +519,7 @@ test('榜单：分组（书城首页置顶/经典/小说/出版/短剧/漫剧/�
   assert.equal(rankBoardGroupKey(boards[2]), 'novel');
   const groups = groupRankBoards(boards);
   assert.deepEqual(groups.map((g) => g.key), ['home', 'classic', 'novel', 'publish', 'drama', 'manju', 'audio', 'short']);
+  assert.equal(groups[0].label, '首页');
   assert.deepEqual(
     groups.find((g) => g.key === 'novel').boards.map((b) => b.id),
     ['novel_finish', 'audio_hot'],
