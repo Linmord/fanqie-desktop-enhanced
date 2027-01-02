@@ -997,6 +997,15 @@
   scroll-margin-top: 12px;
 }
 
+/* 嵌入榜单集合内容区：已有一级 chip 标明「听书」，去掉外层留白 */
+.home-audio-section.embedded {
+  margin: 0;
+}
+
+.home-audio-section.embedded .home-audio-feed {
+  margin-top: 0;
+}
+
 .home-audio-list {
   list-style: none;
   margin: 0;
@@ -1156,6 +1165,20 @@
   padding-top: 20px;
   border-top: 1px solid var(--border);
   scroll-margin-top: 12px;
+}
+
+/* 嵌入榜单集合内容区：隐藏大标题，仅保留右上紧凑工具条（刷新 / 进入社区广场） */
+.home-plaza-section.embedded {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.home-plaza-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-bottom: 10px;
 }
 
 .home-plaza-actions {

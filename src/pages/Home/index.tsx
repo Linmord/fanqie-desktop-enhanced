@@ -36,6 +36,8 @@ function readCountText(n?: number): string {
 }
 
 type BoardData = { books: RankBoardItem[]; desc: string };
+// 榜单集合里的两个特殊视图：听书 / 广场（各自有独立 state，不参与榜单 tab 的 active）
+type HomeSpecialView = 'audio' | 'plaza';
 type BoardCache = { round: number; books: RankBoardItem[]; desc: string };
 
 function normalizeRankBooks(raw: unknown): RankBoardItem[] {
@@ -101,6 +103,7 @@ export default function Home() {
   const [boardsRetryKey, setBoardsRetryKey] = useState(0);
   const [boardRetryTick, setBoardRetryTick] = useState(0);
   const [groupOverride, setGroupOverride] = useState<RankBoardGroupKey | null>(null);
+  const [specialView, setSpecialView] = useState<HomeSpecialView | null>(null);
   const inflight = useRef<Set<string>>(new Set());
   const openSeqRef = useRef(0);
 
@@ -127,10 +130,11 @@ export default function Home() {
     try { localStorage.setItem(HOME_TAB_KEY, active); } catch { /* 存不了就退回默认榜 */ }
   }, [active]);
 
-  // 旧入口 /audio、/plaza 重定向到 /#audio、/#plaza：定位到对应区块
+  // 旧入口 /audio、/plaza 重定向到 /#audio、/#plaza：切到榜单集合里的对应视图并定位
   useEffect(() => {
     if (hash !== '#audio' && hash !== '#plaza') return;
     const id = hash.slice(1);
+    setSpecialView(id === 'audio' ? 'audio' : 'plaza');
     const scrollToAnchor = () => {
       const el = document.getElementById(id);
       if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -141,7 +145,7 @@ export default function Home() {
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
     };
-  }, [hash]);
+  }, [hash, boards.length]);
 
   // 榜单目录 + 各榜上一次的批次，一次性从本地恢复
   useEffect(() => {
@@ -249,6 +253,7 @@ export default function Home() {
   const activeGroup = rankBoardGroupKey(board ?? { id: active, group: '' });
 
   const selectGroup = useCallback((nextKey: RankBoardGroupKey) => {
+    setSpecialView(null);
     setGroupOverride(nextKey);
     const target = groups.find((g) => g.key === nextKey);
     const first = target?.boards[0];
@@ -256,8 +261,13 @@ export default function Home() {
   }, [groups, active]);
 
   const selectBoard = useCallback((id: string, groupKey: RankBoardGroupKey) => {
+    setSpecialView(null);
     setGroupOverride(groupKey);
     setActive(id);
+  }, []);
+
+  const selectSpecial = useCallback((view: HomeSpecialView) => {
+    setSpecialView(view);
   }, []);
 
   // 换一批：只把当前榜的批次加一，触发上面那个 effect 重新拉一次
@@ -280,7 +290,7 @@ export default function Home() {
           ? '短篇精选'
           : '发现好书';
   // 番茄听书榜是按实时听书热度排的固定榜单，不给「换一批」
-  const canRefresh = active !== 'audio_hot';
+  const canRefresh = active !== 'audio_hot' && !specialView;
 
   return (
     <div className="rank-page">
@@ -302,8 +312,6 @@ export default function Home() {
         )}
       </header>
 
-      <AudioRankSection />
-
       {boards.length === 0 ? (
         !hydrated ? (
           <div className="loading">
@@ -323,13 +331,13 @@ export default function Home() {
         )
       ) : (
         <>
-          {groups.length > 1 && (
+          {groups.length > 0 && (
             <div className="rank-groups" role="tablist" aria-label="榜单分类">
               {groups.map((g) => (
                 <button
                   key={g.key}
                   type="button"
-                  className={`rank-group-chip${currentGroupKey === g.key ? ' active' : ''}`}
+                  className={`rank-group-chip${!specialView && currentGroupKey === g.key ? ' active' : ''}`}
                   data-rank-group={g.key}
                   onClick={() => selectGroup(g.key)}
                 >
@@ -337,9 +345,31 @@ export default function Home() {
                   <span className="rank-group-count">{g.boards.length}</span>
                 </button>
               ))}
+              <button
+                type="button"
+                className={`rank-group-chip${specialView === 'audio' ? ' active' : ''}`}
+                data-rank-group="audio"
+                onClick={() => selectSpecial('audio')}
+              >
+                听书
+              </button>
+              <button
+                type="button"
+                className={`rank-group-chip${specialView === 'plaza' ? ' active' : ''}`}
+                data-rank-group="plaza"
+                onClick={() => selectSpecial('plaza')}
+              >
+                广场
+              </button>
             </div>
           )}
 
+          {specialView === 'audio' ? (
+            <AudioRankSection embedded />
+          ) : specialView === 'plaza' ? (
+            <PlazaSection embedded />
+          ) : (
+            <>
           <nav className="rank-tabs" aria-label="榜单列表">
             {currentGroupBoards.map((b) => (
               <button
@@ -503,10 +533,10 @@ export default function Home() {
               })}
             </div>
           )}
+            </>
+          )}
         </>
       )}
-
-      <PlazaSection />
     </div>
   );
 }

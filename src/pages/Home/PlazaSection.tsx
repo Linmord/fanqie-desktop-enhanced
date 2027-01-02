@@ -25,7 +25,12 @@ const MORE_STEP = 4;
  * 发现页「广场」融合区块：承接原 /plaza 的帖子/话题/书单 feed（plazaFeed/plazaMore），
  * 直接复用社区广场的卡片组件与栅格版式；完整社区讨论走侧栏唯一入口「社区广场」。
  */
-export default function PlazaSection() {
+/** 嵌入榜单集合时隐藏「广场」大标题头，仅保留紧凑工具条（刷新 / 进入社区广场） */
+export interface PlazaSectionProps {
+  embedded?: boolean;
+}
+
+export default function PlazaSection({ embedded = false }: PlazaSectionProps = {}) {
   const nav = useNavigate();
   const [state, setState] = useState<PlazaFeedState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -148,33 +153,45 @@ export default function PlazaSection() {
   const items = state ? state.items.slice(0, visibleCount) : [];
   const hasMoreVisible = !!state && (visibleCount < state.items.length || canLoadMorePlaza(state));
 
+  const actions = (
+    <div className="home-plaza-actions">
+      <button
+        type="button"
+        className="mp-refresh-btn home-plaza-refresh"
+        onClick={refresh}
+        disabled={loading}
+        aria-label="刷新广场"
+        title="刷新广场"
+      >
+        <ReloadOutlined spin={loading} />
+      </button>
+      <button
+        type="button"
+        className="cm-link-btn home-plaza-community-link"
+        onClick={() => nav('/community')}
+      >
+        进入社区广场 <RightOutlined />
+      </button>
+    </div>
+  );
+
   return (
-    <section className="home-plaza-section" id="plaza" aria-label="广场">
-      <header className="home-section-head">
-        <div className="home-section-heading">
-          <h2 className="home-section-title">广场</h2>
-          <p className="home-section-sub">书友正在聊的帖子、话题与书单</p>
-        </div>
-        <div className="home-plaza-actions">
-          <button
-            type="button"
-            className="mp-refresh-btn home-plaza-refresh"
-            onClick={refresh}
-            disabled={loading}
-            aria-label="刷新广场"
-            title="刷新广场"
-          >
-            <ReloadOutlined spin={loading} />
-          </button>
-          <button
-            type="button"
-            className="cm-link-btn home-plaza-community-link"
-            onClick={() => nav('/community')}
-          >
-            进入社区广场 <RightOutlined />
-          </button>
-        </div>
-      </header>
+    <section
+      className={`home-plaza-section${embedded ? ' embedded' : ''}`}
+      id="plaza"
+      aria-label="广场"
+    >
+      {embedded ? (
+        <div className="home-plaza-toolbar">{actions}</div>
+      ) : (
+        <header className="home-section-head">
+          <div className="home-section-heading">
+            <h2 className="home-section-title">广场</h2>
+            <p className="home-section-sub">书友正在聊的帖子、话题与书单</p>
+          </div>
+          {actions}
+        </header>
+      )}
 
       {loading && !state ? (
         <div className="cm-feed home-plaza-feed" aria-label="正在加载广场" aria-busy="true">

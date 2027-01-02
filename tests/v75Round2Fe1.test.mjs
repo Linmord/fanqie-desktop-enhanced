@@ -146,8 +146,13 @@ test('v7.5.1 R2 源码接线：侧栏入口去重、左下去头像、旧路由�
   assert.ok(downloadsPanel.includes("nav('/downloads')"), '下载面板保留「打开下载页」跳转');
 
   const home = read('src/pages/Home/index.tsx');
-  assert.ok(home.includes('<AudioRankSection />'));
-  assert.ok(home.includes('<PlazaSection />'));
+  assert.ok(home.includes('<AudioRankSection embedded />'), '听书收进榜单集合内容区');
+  assert.ok(home.includes('<PlazaSection embedded />'), '广场收进榜单集合内容区');
+  assert.ok(!home.includes('<AudioRankSection />'), '榜单集合上方不再有独立听书块');
+  assert.ok(!home.includes('<PlazaSection />'), '页面底部不再有独立广场块');
+  assert.ok(home.includes("data-rank-group=\"audio\""), '一级分类含听书 chip');
+  assert.ok(home.includes("data-rank-group=\"plaza\""), '一级分类含广场 chip');
+  assert.ok(home.includes('canRefresh = active !== \'audio_hot\' && !specialView'), '听书/广场时隐藏换一批');
   assert.ok(home.includes('点击重试'), '榜单加载失败提供点击重试而非无限转圈');
 
   const audioSection = read('src/pages/Home/AudioRankSection.tsx');

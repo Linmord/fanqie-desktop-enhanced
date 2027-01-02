@@ -44,7 +44,12 @@ function mergeSectionItems(
  * 发现页「听书」区块：听书榜（audio_hot）与听书频道（audioFeed）合并为一个区块、一套卡片。
  * 首屏并发拉取后按 id 去重合并（榜单项在前、频道项在后）；加载更多沿 audioFeed 游标继续追加。
  */
-export default function AudioRankSection() {
+/** 嵌入榜单集合时只渲染卡片内容，不显示外层「听书」大标题头 */
+export interface AudioRankSectionProps {
+  embedded?: boolean;
+}
+
+export default function AudioRankSection({ embedded = false }: AudioRankSectionProps = {}) {
   const nav = useNavigate();
   const [items, setItems] = useState<Book[]>([]);
   const [desc, setDesc] = useState('');
@@ -170,16 +175,22 @@ export default function AudioRankSection() {
   const showMetaLine = !loading && items.length > 0 && !!desc;
 
   return (
-    <section className="home-audio-section" id="audio" aria-label="听书">
-      <header className="home-section-head">
-        <div className="home-section-heading">
-          <h2 className="home-section-title">
-            <CustomerServiceOutlined className="home-section-title-icon" aria-hidden />
-            听书
-          </h2>
-          {showMetaLine && <p className="home-section-sub">{desc}</p>}
-        </div>
-      </header>
+    <section
+      className={`home-audio-section${embedded ? ' embedded' : ''}`}
+      id="audio"
+      aria-label="听书"
+    >
+      {!embedded && (
+        <header className="home-section-head">
+          <div className="home-section-heading">
+            <h2 className="home-section-title">
+              <CustomerServiceOutlined className="home-section-title-icon" aria-hidden />
+              听书
+            </h2>
+            {showMetaLine && <p className="home-section-sub">{desc}</p>}
+          </div>
+        </header>
+      )}
 
       {loading ? (
         <ul className="home-audio-feed-grid" aria-label="正在加载听书" aria-busy="true">
