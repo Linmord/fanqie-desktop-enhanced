@@ -32,6 +32,8 @@ test('发现页榜单 tab：过滤 random 与已独立展示的 audio_hot，避�
   assert.equal(isHomeRankTabBoard('drama'), true);
   assert.equal(isHomeRankTabBoard('random'), false);
   assert.equal(isHomeRankTabBoard('audio_hot'), false);
+  assert.equal(isHomeRankTabBoard('audio'), false);
+  assert.equal(isHomeRankTabBoard('audio_full_rank'), false);
   assert.equal(isHomeRankTabBoard(''), false);
 });
 
@@ -150,7 +152,8 @@ test('v7.5.1 R2 源码接线：侧栏入口去重、左下去头像、旧路由�
 
   const audioSection = read('src/pages/Home/AudioRankSection.tsx');
   assert.ok(audioSection.includes('点击重试'));
-  assert.ok(audioSection.includes('selectHomeAudioBoard'));
+  assert.ok(audioSection.includes("api.rankBoard('audio_hot', 0)"), '听书区块首屏直接拉 audio_hot 榜');
+  assert.ok(audioSection.includes('mergeHomeAudioBooks'), '听书榜与听书频道合并为统一列表');
   assert.ok(!audioSection.includes('selectAudioBoards'), '听书榜区块不再拉听书推荐凑数');
 
   const detail = read('src/pages/BookDetail/index.tsx');

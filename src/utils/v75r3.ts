@@ -653,6 +653,30 @@ export function audioFeedItemHref(book: Pick<Book, 'id' | 'novelId'>): string {
   return `/reader/${encodeURIComponent(id)}?listen=1`;
 }
 
+/**
+ * 发现页听书区块：听书榜（主）与听书频道 feed（补充）合并去重。
+ * 榜单项在前（最多 primaryLimit 条），频道补充项在后；按 id/title 去重。
+ */
+export function mergeHomeAudioBooks(
+  primary: readonly Book[],
+  secondary: readonly Book[],
+  primaryLimit = 8,
+): Book[] {
+  const out: Book[] = [];
+  const seen = new Set<string>();
+  const push = (book: Book | null | undefined) => {
+    if (!book) return;
+    const key = String(book.id || book.title || '').trim();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(book);
+  };
+  const limit = Number.isFinite(primaryLimit) && primaryLimit > 0 ? Math.floor(primaryLimit) : 0;
+  for (const book of primary.slice(0, limit)) push(book);
+  for (const book of secondary) push(book);
+  return out;
+}
+
 /* ------------------------------------------------------------------ */
 /* 榜单：v75 新榜单分组 + 条目类型归一                                    */
 /* ------------------------------------------------------------------ */

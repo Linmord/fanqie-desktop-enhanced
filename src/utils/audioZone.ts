@@ -29,11 +29,11 @@ export function selectHomeAudioBoard(boards: readonly RankBoardMeta[]): RankBoar
 }
 
 /**
- * 发现页榜单 tab 过滤：听书榜（audio_hot）已在上方独立区块展示，不再重复出现在 tab 栏；
- * random 仍是换一批的兜底通道，不作为 tab。
+ * 发现页榜单 tab 过滤：听书榜（audio_hot）、听书推荐（audio）与听书完整榜（audio_full_rank）
+ * 已在上方合并的「听书」区块展示，不再重复出现在 tab / 分组栏；random 是换一批的兜底通道，不作为 tab。
  */
 export function isHomeRankTabBoard(id: string): boolean {
-  return !!id && id !== 'random' && id !== 'audio_hot';
+  return !!id && id !== 'random' && id !== 'audio_hot' && id !== 'audio' && id !== 'audio_full_rank';
 }
 
 /** 请求参数：听书推荐沿用首页的 24，听书榜固定 0（后端不支持换一批） */

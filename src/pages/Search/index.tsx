@@ -10,6 +10,7 @@ import { normalizeHotSearchWords } from '@/utils/searchHot';
 import {
   DEFAULT_SEARCH_TAB,
   SEARCH_TAB_DEFS,
+  filterSearchTabDisplayItems,
   legacyBooksToTabItems,
   mergeSearchTabPage,
   normalizeSearchCache,
@@ -18,6 +19,7 @@ import {
   normalizeSearchTabPage,
   normalizeSearchTabTabs,
   searchTabItemKey,
+  searchTabItemType,
 } from '@/utils/searchTypes';
 import type { SearchTabView } from '@/utils/searchTypes';
 import {
@@ -448,6 +450,13 @@ export default function Search() {
     return tabs.find((item) => item.key === tab)?.label || found?.label || '结果';
   }, [tab, tabs]);
 
+  // 综合 Tab 过滤社区/用户条目，标题数量按实际展示条目数显示
+  const displayItems = useMemo(() => filterSearchTabDisplayItems(items, tab), [items, tab]);
+  const hiddenCommunity = useMemo(
+    () => tab === 'all' && items.some((item) => searchTabItemType(item) === 'community'),
+    [items, tab],
+  );
+
   const tabButtons = (
     <div
       className="category-tabs search-type-tabs search-tab-tabs"
@@ -505,18 +514,29 @@ export default function Search() {
         </div>
       ) : error ? (
         <ErrorRetry message={error} onRetry={() => void runSearch(activeQuery || query)} />
-      ) : items.length > 0 ? (
+      ) : items.length > 0 && (displayItems.length > 0 || hiddenCommunity) ? (
         <>
           <section className="search-group" data-group={tab}>
             <h2 className="search-group-title">
               {activeLabel}
-              <span className="search-group-count">{total !== null ? total : items.length}</span>
+              <span className="search-group-count">{displayItems.length}</span>
             </h2>
-            <div className="search-tab-grid">
-              {items.map((item) => (
-                <SearchTabCard key={searchTabItemKey(item)} item={item} />
-              ))}
-            </div>
+            {displayItems.length > 0 && (
+              <div className={`search-tab-grid is-${tab}`}>
+                {displayItems.map((item) => (
+                  <SearchTabCard key={searchTabItemKey(item)} item={item} query={activeQuery} />
+                ))}
+              </div>
+            )}
+            {hiddenCommunity && (
+              <button
+                type="button"
+                className="search-tab-community-link"
+                onClick={() => switchTab('community')}
+              >
+                查看相关社区讨论 →
+              </button>
+            )}
           </section>
           <div className="discover-footer">
             {moreError && <ErrorRetry compact message={moreError} onRetry={() => void loadMore()} />}
@@ -536,17 +556,8 @@ export default function Search() {
         </>
       ) : searched ? (
         <div className="empty-state" data-empty-tab={tab}>
-          {tab === 'buybook' ? (
-            <>
-              <p>暂无买书结果</p>
-              <p className="empty-sub">买书频道暂时没有匹配内容，换个关键词或分类试试</p>
-            </>
-          ) : (
-            <>
-              <p>未找到相关内容</p>
-              <p className="empty-sub">换个关键词或切换分类试试</p>
-            </>
-          )}
+          <p>未找到相关内容</p>
+          <p className="empty-sub">换个关键词或切换分类试试</p>
         </div>
       ) : (
         <>

@@ -122,7 +122,7 @@ export function normalizeSearchCache(raw: unknown): SearchCacheShape {
 }
 
 /* ------------------------------------------------------------------ */
-/* v7.5.1 r3：searchTab 真分类搜索（10 个 APP 分类 Tab）               */
+/* v7.5.1 r3：searchTab 真分类搜索（9 个 Tab，已移除「买书」）           */
 /* ------------------------------------------------------------------ */
 
 export interface SearchTabDef {
@@ -131,7 +131,7 @@ export interface SearchTabDef {
   tabType: number;
 }
 
-/** APP 7.5.1 搜索分类顺序：综合/社区/短剧/漫剧/漫画/听书/书籍/买书/全文/用户 */
+/** 搜索分类顺序：综合/社区/短剧/漫剧/漫画/听书/书籍/全文/用户（r4 移除买书） */
 export const SEARCH_TAB_DEFS: SearchTabDef[] = [
   { key: 'all', label: '综合', tabType: 1 },
   { key: 'community', label: '社区', tabType: 4 },
@@ -140,16 +140,28 @@ export const SEARCH_TAB_DEFS: SearchTabDef[] = [
   { key: 'comic', label: '漫画', tabType: 8 },
   { key: 'audio', label: '听书', tabType: 2 },
   { key: 'book', label: '书籍', tabType: 3 },
-  { key: 'buybook', label: '买书', tabType: 13 },
   { key: 'fulltext', label: '全文', tabType: 5 },
   { key: 'user', label: '用户', tabType: 6 },
 ];
+
+/** 已下线的 Tab（上游 tabs 元数据若仍返回需过滤掉） */
+export const REMOVED_SEARCH_TAB_TYPES = [13] as const;
+export const REMOVED_SEARCH_TAB_KEYS = ['buybook'] as const;
+
+/** 是否为已下线的买书 Tab 元数据 */
+export function isRemovedSearchTab(raw: { tabType?: unknown; title?: unknown } | null | undefined): boolean {
+  if (!raw) return false;
+  const t = Number(raw.tabType);
+  if (Number.isFinite(t) && (REMOVED_SEARCH_TAB_TYPES as readonly number[]).includes(t)) return true;
+  const key = String(raw.title ?? '').trim().toLowerCase();
+  return (REMOVED_SEARCH_TAB_KEYS as readonly string[]).includes(key) || key === '买书';
+}
 
 export const DEFAULT_SEARCH_TAB: SearchTabKey = 'all';
 
 const SEARCH_TAB_KEYS: SearchTabKey[] = SEARCH_TAB_DEFS.map((tab) => tab.key);
 
-/** tabType → key 映射（Go 契约：1=all,4=community,11=drama,19=manju,8=comic,2=audio,3=book,13=buybook,5=fulltext,6=user） */
+/** tabType → key 映射（1=all,4=community,11=drama,19=manju,8=comic,2=audio,3=book,5=fulltext,6=user；13 买书已下线） */
 export function searchTabKeyByType(value: unknown): SearchTabKey | null {
   const n = Number(value);
   if (Number.isFinite(n)) {
@@ -177,7 +189,6 @@ export function normalizeSearchTabKey(value: unknown): SearchTabKey {
   if (raw === '综合') return 'all';
   if (raw === '社区') return 'community';
   if (raw === '漫剧') return 'manju';
-  if (raw === '买书') return 'buybook';
   if (raw === '全文') return 'fulltext';
   if (raw === '用户') return 'user';
   return DEFAULT_SEARCH_TAB;
@@ -191,7 +202,7 @@ export interface SearchTabView {
 
 /**
  * 用响应里的 tabs 元数据渲染 tab 顺序与标题（tabType→key 映射）；
- * 响应缺省或旧服务端没有 tabs 时回退本地 10 个分类，并补齐元数据里缺失的 tab。
+ * 过滤上游可能仍返回的「买书」Tab；响应缺省时回退本地 9 个分类，并补齐缺失项。
  */
 export function normalizeSearchTabTabs(rawTabs: unknown): SearchTabView[] {
   const out: SearchTabView[] = [];
@@ -200,6 +211,7 @@ export function normalizeSearchTabTabs(rawTabs: unknown): SearchTabView[] {
     for (const raw of rawTabs) {
       if (!raw || typeof raw !== 'object') continue;
       const src = raw as Partial<SearchTabMeta>;
+      if (isRemovedSearchTab(src)) continue;
       let key = searchTabKeyByType(src.tabType);
       if (!key && typeof src.title === 'string') key = normalizeSearchTabKey(src.title);
       if (!key || seen.has(key)) continue;
@@ -221,7 +233,6 @@ export type SearchTabItemType =
   | 'comic'
   | 'audio'
   | 'book'
-  | 'buybook'
   | 'fulltext'
   | 'community'
   | 'user';
@@ -232,7 +243,6 @@ const TAB_ITEM_TYPES: SearchTabItemType[] = [
   'comic',
   'audio',
   'book',
-  'buybook',
   'fulltext',
   'community',
   'user',
@@ -281,7 +291,7 @@ export function normalizeSearchTabItem(raw: unknown): SearchTabItem | null {
   if (!id && !title) return null;
   const item: SearchTabItem = { type, id, title };
   const strFields: (keyof SearchTabItem)[] = [
-    'author', 'cover', 'abstract', 'highlightTitle', 'highlightAbstract', 'highlightContent',
+    'author', 'userName', 'cover', 'abstract', 'highlightTitle', 'highlightAbstract', 'highlightContent',
     'highlightTitleRich', 'highlightAbstractRich', 'category', 'tags', 'bookId',
     'creationStatus', 'status', 'latestChapter', 'readCntText', 'vid', 'seriesId',
     'recText', 'rawBookName', 'relatedNovelId', 'topicId', 'recommendGroupId', 'userId',
@@ -402,7 +412,6 @@ export function searchTabBadgeLabel(type: string): string {
     case 'manju': return '漫剧';
     case 'comic': return '漫画';
     case 'audio': return '听书';
-    case 'buybook': return '买书';
     case 'fulltext': return '全文';
     case 'community': return '社区';
     case 'user': return '用户';
@@ -432,6 +441,156 @@ export function searchTabItemHref(item: SearchTabItem): string {
     return `/community/post/${encodeURIComponent(item.id || '')}`;
   }
   return `/book/${encodeURIComponent(item.id || '')}`;
+}
+
+/** 综合 Tab 过滤社区/用户条目（由专属 Tab 展示），其余 Tab 原样返回 */
+export function filterSearchTabDisplayItems(
+  items: readonly SearchTabItem[],
+  tab: SearchTabKey,
+): SearchTabItem[] {
+  if (normalizeSearchTabKey(tab) !== 'all') return [...items];
+  return items.filter((item) => {
+    const type = searchTabItemType(item);
+    return type !== 'community' && type !== 'user';
+  });
+}
+
+export function searchTabStatusText(creationStatus?: string, status?: string): string {
+  const raw = String(status || creationStatus || '').trim();
+  if (raw === '0') return '已完结';
+  if (raw === '1') return '连载中';
+  return raw;
+}
+
+export interface SearchTabRowView {
+  type: SearchTabItemType;
+  title: string;
+  cover: string;
+  scoreText: string;
+  typeTag: string;
+  authorText: string;
+  metaParts: string[];
+}
+
+/** 紧凑列表行卡（短剧/漫剧/漫画/听书/书籍）展示数据归一 */
+export function searchTabRowView(item: SearchTabItem): SearchTabRowView {
+  const type = searchTabItemType(item);
+  const title = item.title || item.author || '';
+  const score = Number(item.score);
+  const scoreText = Number.isFinite(score) && score > 0 ? `${score.toFixed(1)}分` : '';
+  const author = String(item.author || '').trim();
+  const authorText = author ? `作者：${author}` : type === 'audio' ? '主播' : '';
+  const status = searchTabStatusText(item.creationStatus, item.status);
+  const readText = item.readCntText || (item.readCount && item.readCount > 0 ? `${formatCountText(item.readCount)}在读` : '');
+  const metaParts: string[] = [];
+  if (type === 'drama' || type === 'manju') {
+    if (item.episodeCount && item.episodeCount > 0) metaParts.push(`共 ${Math.floor(item.episodeCount)} 集`);
+    if (item.playCount && item.playCount > 0) metaParts.push(`${formatCountText(item.playCount)}播放`);
+    if (item.category) metaParts.push(item.category);
+  } else if (type === 'comic') {
+    if (status) metaParts.push(status);
+    if (item.latestChapter) metaParts.push(item.latestChapter);
+    if (item.category) metaParts.push(item.category);
+  } else if (type === 'audio') {
+    if (status) metaParts.push(status);
+    if (item.listenCount && item.listenCount > 0) metaParts.push(`${formatCountText(item.listenCount)}人在听`);
+    else if (readText) metaParts.push(readText);
+    if (item.category) metaParts.push(item.category);
+  } else {
+    if (status) metaParts.push(status);
+    if (item.wordCount && item.wordCount > 0) metaParts.push(`${formatCountText(item.wordCount)}字`);
+    if (readText) metaParts.push(readText);
+    if (item.category) metaParts.push(item.category);
+  }
+  const tag = type === 'book' || type === 'fulltext' || type === 'community' || type === 'user'
+    ? ''
+    : searchTabBadgeLabel(type);
+  return { type, title, cover: item.cover || '', scoreText, typeTag: tag, authorText, metaParts };
+}
+
+export interface SearchTabCommunityView {
+  title: string;
+  excerpt: string;
+  cover: string;
+  author: string;
+  stats: string[];
+  href: string;
+}
+
+/** 社区结果卡展示数据归一（标题/片段/真实封面/统计行/跳转） */
+export function searchTabCommunityView(item: SearchTabItem): SearchTabCommunityView {
+  const title = item.title || item.author || item.userName || '';
+  const excerpt = item.highlightContent || item.highlightAbstractRich || item.highlightAbstract || item.abstract || '';
+  const stats: string[] = [];
+  if (item.commentCount && item.commentCount > 0) stats.push(`${formatCountText(item.commentCount)}个帖子`);
+  if (item.visitCount && item.visitCount > 0) stats.push(`${formatCountText(item.visitCount)}书友在看`);
+  if (item.likedCount && item.likedCount > 0) stats.push(`点赞 ${formatCountText(item.likedCount)}`);
+  if (item.withBookCount && item.withBookCount > 0) stats.push(`涉及 ${item.withBookCount} 本书`);
+  return {
+    title,
+    excerpt,
+    cover: item.cover || '',
+    author: item.author || item.userName || '',
+    stats,
+    href: searchTabItemHref(item),
+  };
+}
+
+export interface SearchTabUserView {
+  name: string;
+  initial: string;
+  avatar: string;
+  isAuthor: boolean;
+  isVip: boolean;
+  description: string;
+  recommendText: string;
+  userId: string;
+  href: string;
+}
+
+/** 用户行卡展示数据归一（头像/昵称/作者标/简介/查看主页 id） */
+export function searchTabUserView(item: SearchTabItem): SearchTabUserView {
+  const name = item.title || item.author || item.userName || '用户';
+  const userId = String(item.userId || item.id || '').trim();
+  return {
+    name,
+    initial: name.slice(0, 1) || '用',
+    avatar: item.avatar || item.cover || '',
+    isAuthor: item.isAuthor === true,
+    isVip: item.isVip === true,
+    description: item.description || item.abstract || '',
+    recommendText: item.recommendText || '',
+    userId,
+    href: userId ? `/user/${encodeURIComponent(userId)}` : '',
+  };
+}
+
+export interface SearchTabFulltextView {
+  excerpt: string;
+  title: string;
+  cover: string;
+  scoreText: string;
+  metaParts: string[];
+  href: string;
+}
+
+/** 全文结果卡展示数据归一（上方命中片段 + 下方书籍信息行） */
+export function searchTabFulltextView(item: SearchTabItem): SearchTabFulltextView {
+  const excerpt = item.highlightContent || item.highlightAbstractRich || item.highlightAbstract || item.abstract || '';
+  const title = item.title || '';
+  const score = Number(item.score);
+  const scoreText = Number.isFinite(score) && score > 0 ? `${score.toFixed(1)}分` : '';
+  const status = searchTabStatusText(item.creationStatus, item.status);
+  const readText = item.readCntText || (item.readCount && item.readCount > 0 ? `${formatCountText(item.readCount)}在读` : '');
+  const metaParts = [item.author, item.category, status, readText].filter(Boolean) as string[];
+  return {
+    excerpt,
+    title,
+    cover: item.cover || '',
+    scoreText,
+    metaParts,
+    href: searchTabItemHref(item),
+  };
 }
 
 /** 旧 api.search 结果 → searchTab 条目（searchTab 不可用时的兼容回退） */

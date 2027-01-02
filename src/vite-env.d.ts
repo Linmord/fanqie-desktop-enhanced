@@ -39,7 +39,7 @@ interface NativeAPI {
   ): Promise<import('./types').UserReviewsResult>;
   /** 当前账号已同步/已订阅的圈子 */
   circleSync?(cursor?: string, count?: number): Promise<import('./types').CircleSyncResult>;
-  /** APP 7.5.1 分类搜索（综合/社区/短剧/漫剧/漫画/听书/书籍/买书/全文/用户） */
+  /** APP 7.5.1 分类搜索（综合/社区/短剧/漫剧/漫画/听书/书籍/全文/用户） */
   searchTab?(params: {
     query: string;
     tab?: string;

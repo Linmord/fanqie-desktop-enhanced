@@ -235,7 +235,7 @@ export default function Home() {
     nav(`/reader/${encodeURIComponent(textId)}?listen=1`);
   }, [nav]);
 
-  // 榜单 tab：random 是换一批的兜底通道；听书榜在上方「听书榜」区块单独呈现，不重复出 tab
+  // 榜单 tab：random 是换一批的兜底通道；听书数据在上方合并的「听书」区块统一呈现，不重复出 tab
   const tabs = boards.filter((b) => isHomeRankTabBoard(b.id));
   const groups = useMemo(() => groupRankBoards(tabs), [tabs]);
   const activeGroupKey = useMemo<RankBoardGroupKey>(() => {

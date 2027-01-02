@@ -2,30 +2,52 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CustomerServiceOutlined } from '@ant-design/icons';
 import SafeImage from '@/components/SafeImage';
-import InlineLoading from '@/components/InlineLoading';
 import * as api from '@/services/api';
 import { humanizeError } from '@/utils/toast';
-import { audioBookMeta, audioBookTarget, selectHomeAudioBoard } from '@/utils/audioZone';
+import { audioBookTarget } from '@/utils/audioZone';
 import { formatCountText } from '@/utils/searchTypes';
 import {
-  audioFeedItemHref,
   buildAudioFeedParams,
   mergeAudioFeedPage,
+  mergeHomeAudioBooks,
   normalizeAudioFeedPage,
   type AudioFeedCursor,
 } from '@/utils/v75r3';
 import type { Book } from '@/types';
 
-/** 首页听书榜预览条数：两列排布，克制不喧宾夺主 */
+/** 首页听书榜预览条数（合并进统一听书列表后仍最多取榜单前 8 条） */
 export const HOME_AUDIO_PREVIEW_LIMIT = 8;
 
+function listenHref(book: Book): string {
+  if (book.audio) {
+    const textId = book.novelId && book.novelId !== book.id ? book.novelId : book.id;
+    return `/reader/${encodeURIComponent(textId)}?listen=1`;
+  }
+  return audioBookTarget(book).href;
+}
+
+interface AudioFeedInitial {
+  page: ReturnType<typeof normalizeAudioFeedPage> | null;
+  error?: unknown;
+}
+
+function mergeSectionItems(
+  items: readonly Book[],
+  raw: unknown,
+  requestOffset = 0,
+  prevCursor: AudioFeedCursor | null = null,
+): ReturnType<typeof mergeAudioFeedPage> {
+  return mergeAudioFeedPage(items, raw, requestOffset, prevCursor);
+}
+
 /**
- * 发现页「听书频道」信息流（audioFeed）。
- * 首屏 offset=0；翻页必须携带上一页返回的 cellId/planId/sessionId/algoType。
+ * 发现页「听书」区块：听书榜（audio_hot）与听书频道（audioFeed）合并为一个区块、一套卡片。
+ * 首屏并发拉取后按 id 去重合并（榜单项在前、频道项在后）；加载更多沿 audioFeed 游标继续追加。
  */
-function AudioChannelFeed() {
+export default function AudioRankSection() {
   const nav = useNavigate();
   const [items, setItems] = useState<Book[]>([]);
+  const [desc, setDesc] = useState('');
   const [total, setTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -57,28 +79,50 @@ function AudioChannelFeed() {
     hasMoreRef.current = false;
     setHasMore(false);
     setTotal(null);
+    setDesc('');
 
-    void (async () => {
-      if (!api.canAudioFeed) throw new Error('当前服务端不支持听书频道');
-      const res = await api.audioFeed(buildAudioFeedParams(null, 0, true));
-      return normalizeAudioFeedPage(res);
-    })()
-      .then((page) => {
+    const rankReq = api.rankBoard('audio_hot', 0).then((res) => ({
+        books: (Array.isArray(res?.books) ? res.books : []) as Book[],
+        desc: res?.desc || '',
+        error: undefined as unknown,
+      })).catch((e: unknown) => ({ books: [] as Book[], desc: '', error: e }));
+
+    const feedReq: Promise<AudioFeedInitial> = api.canAudioFeed
+      ? api
+          .audioFeed(buildAudioFeedParams(null, 0, true))
+          .then((res) => ({ page: normalizeAudioFeedPage(res) }))
+          .catch((e: unknown) => ({ page: null, error: e }))
+      : Promise.resolve({ page: null, error: new Error('当前服务端不支持听书') });
+
+    void Promise.all([rankReq, feedReq])
+      .then(([rankRes, feedRes]) => {
         if (seq !== seqRef.current) return;
-        const rows = page.items;
+        const feedPage = feedRes.page;
+        const rows = mergeHomeAudioBooks(rankRes.books, feedPage?.items || [], HOME_AUDIO_PREVIEW_LIMIT);
         itemsRef.current = rows;
         setItems(rows);
-        setTotal(page.total);
-        cursorRef.current = page.cursor;
-        nextOffsetRef.current = page.nextOffset;
-        const more = page.hasMore && rows.length > 0 && page.cursor.cellId !== '';
+        setDesc(rankRes.desc || '');
+        setTotal(feedPage?.total ?? null);
+        cursorRef.current = feedPage?.cursor ?? null;
+        nextOffsetRef.current = feedPage?.nextOffset ?? 0;
+        const more =
+          !!feedPage &&
+          feedPage.hasMore &&
+          rows.length > 0 &&
+          feedPage.items.length > 0 &&
+          feedPage.cursor.cellId !== '';
         hasMoreRef.current = more;
         setHasMore(more);
+        if (rows.length === 0) {
+          const failure = rankRes.error || feedRes.error;
+          if (failure) setError(humanizeError(failure, '听书加载失败'));
+        }
       })
       .catch((e: unknown) => {
         if (seq !== seqRef.current) return;
         setItems([]);
-        setError(humanizeError(e, '听书频道加载失败'));
+        itemsRef.current = [];
+        setError(humanizeError(e, '听书加载失败'));
       })
       .finally(() => {
         if (seq !== seqRef.current) return;
@@ -103,7 +147,7 @@ function AudioChannelFeed() {
     try {
       const res = await api.audioFeed(params);
       if (seq !== seqRef.current) return;
-      const merged = mergeAudioFeedPage(itemsRef.current, res, requestOffset, cursorRef.current);
+      const merged = mergeSectionItems(itemsRef.current, res, requestOffset, cursorRef.current);
       itemsRef.current = merged.items;
       setItems(merged.items);
       cursorRef.current = merged.cursor;
@@ -122,162 +166,23 @@ function AudioChannelFeed() {
     }
   };
 
-  return (
-    <div className="home-audio-feed" data-audio-feed aria-label="听书频道">
-      <header className="home-section-head home-audio-feed-head">
-        <div className="home-section-heading">
-          <h3 className="home-audio-feed-title">听书频道</h3>
-          <p className="home-section-sub">按频道推荐连续听书</p>
-        </div>
-      </header>
-
-      {loading ? (
-        <div className="home-audio-feed-status" aria-busy="true">
-          <InlineLoading text="正在加载听书频道…" />
-        </div>
-      ) : error ? (
-        <div className="home-section-error" role="alert">
-          <span className="home-section-error-text">{error}</span>
-          <button type="button" className="home-section-retry" onClick={() => setRetryKey((k) => k + 1)}>
-            点击重试
-          </button>
-        </div>
-      ) : items.length === 0 ? (
-        <p className="home-section-empty" data-empty-audio-feed>
-          听书频道暂时没有内容
-        </p>
-      ) : (
-        <>
-          <ul className="home-audio-feed-grid">
-            {items.map((book) => (
-              <li key={book.id}>
-                <button
-                  type="button"
-                  className="home-audio-feed-item"
-                  title={book.title}
-                  onClick={() => nav(audioFeedItemHref(book))}
-                >
-                  <span className="home-audio-cover home-audio-feed-cover">
-                    <SafeImage
-                      src={book.cover}
-                      alt=""
-                      fallback={
-                        <span className="home-audio-cover-fallback" aria-hidden>
-                          {(book.title || '听').slice(0, 1)}
-                        </span>
-                      }
-                    />
-                  </span>
-                  <span className="home-audio-copy home-audio-feed-copy">
-                    <strong className="home-audio-name">{book.title}</strong>
-                    <span className="home-audio-meta">
-                      {book.author && <span className="home-audio-author">{book.author}</span>}
-                      {book.category && <span>{book.category}</span>}
-                    </span>
-                    {(book.latestChapter || book.listenCount) && (
-                      <span className="home-audio-meta home-audio-feed-extra">
-                        {book.latestChapter && <span>{book.latestChapter}</span>}
-                        {typeof book.listenCount === 'number' && book.listenCount > 0 && (
-                          <span>{formatCountText(book.listenCount)}人在听</span>
-                        )}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {moreError && (
-            <div className="home-section-error" role="alert">
-              <span className="home-section-error-text">{moreError}</span>
-              <button type="button" className="home-section-retry" onClick={() => void loadMore()}>
-                点击重试
-              </button>
-            </div>
-          )}
-          <div className="home-audio-feed-foot">
-            {hasMore ? (
-              <button
-                type="button"
-                className="discover-more-btn home-audio-feed-more"
-                disabled={moreLoading}
-                onClick={() => void loadMore()}
-              >
-                {moreLoading ? '加载中…' : '加载更多'}
-              </button>
-            ) : (
-              <p className="home-audio-feed-end">
-                没有更多了{total && total > 0 ? ` · 共 ${total} 本` : ''}
-              </p>
-            )}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-/**
- * 发现页「听书榜」区块（替代独立 /audio 页）。
- * 只展示听书榜（audio_hot）本身 + 听书频道信息流：失败给原因 + 点击重试，不无限转圈、不伪造内容。
- */
-export default function AudioRankSection() {
-  const nav = useNavigate();
-  const [books, setBooks] = useState<Book[]>([]);
-  const [desc, setDesc] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [retryKey, setRetryKey] = useState(0);
-  const seqRef = useRef(0);
-
-  useEffect(() => {
-    const seq = ++seqRef.current;
-    setLoading(true);
-    setError('');
-
-    void (async () => {
-      const list = await api.rankBoards();
-      const meta = selectHomeAudioBoard(Array.isArray(list) ? list : []);
-      if (!meta) return { books: [] as Book[], desc: '' };
-      const res = await api.rankBoard(meta.id, 0);
-      const rows = Array.isArray(res?.books) ? res.books : [];
-      return {
-        books: rows.slice(0, HOME_AUDIO_PREVIEW_LIMIT),
-        desc: res?.desc || meta.desc || '',
-      };
-    })()
-      .then((result) => {
-        if (seq !== seqRef.current) return;
-        setBooks(result.books);
-        setDesc(result.desc);
-      })
-      .catch((e: unknown) => {
-        if (seq !== seqRef.current) return;
-        setBooks([]);
-        setError(humanizeError(e, '听书榜加载失败'));
-      })
-      .finally(() => {
-        if (seq === seqRef.current) setLoading(false);
-      });
-  }, [retryKey]);
-
   const retry = () => setRetryKey((k) => k + 1);
-  const showMetaLine = !loading && books.length > 0 && !!desc;
+  const showMetaLine = !loading && items.length > 0 && !!desc;
 
   return (
-    <section className="home-audio-section" id="audio" aria-label="听书榜">
+    <section className="home-audio-section" id="audio" aria-label="听书">
       <header className="home-section-head">
         <div className="home-section-heading">
           <h2 className="home-section-title">
             <CustomerServiceOutlined className="home-section-title-icon" aria-hidden />
-            听书榜
+            听书
           </h2>
           {showMetaLine && <p className="home-section-sub">{desc}</p>}
         </div>
       </header>
 
       {loading ? (
-        <ul className="home-audio-list" aria-label="正在加载听书榜" aria-busy="true">
+        <ul className="home-audio-feed-grid" aria-label="正在加载听书" aria-busy="true">
           {Array.from({ length: 6 }, (_, index) => (
             <li className="home-audio-skeleton" key={index}>
               <span className="home-audio-skeleton-cover skeleton-cover" />
@@ -288,54 +193,90 @@ export default function AudioRankSection() {
             </li>
           ))}
         </ul>
-      ) : error ? (
-        <div className="home-section-error" role="alert">
-          <span className="home-section-error-text">{error}</span>
-          <button type="button" className="home-section-retry" onClick={retry}>
-            点击重试
-          </button>
-        </div>
-      ) : books.length === 0 ? (
-        <p className="home-section-empty">听书榜暂时没有内容</p>
       ) : (
-        <ol className="home-audio-list">
-          {books.map((book, index) => {
-            const meta = audioBookMeta(book, true);
-            return (
-              <li key={book.id}>
-                <button
-                  type="button"
-                  className="home-audio-item"
-                  title={book.title}
-                  onClick={() => nav(audioBookTarget(book).href)}
-                >
-                  <span className={`home-audio-rank${index < 3 ? ' hot' : ''}`}>{index + 1}</span>
-                  <span className="home-audio-cover">
-                    <SafeImage
-                      src={book.cover}
-                      alt=""
-                      fallback={
-                        <span className="home-audio-cover-fallback" aria-hidden>
-                          {(book.title || '听').slice(0, 1)}
+        <div className="home-audio-feed" data-audio-feed>
+          {error ? (
+            <div className="home-section-error" role="alert">
+              <span className="home-section-error-text">{error}</span>
+              <button type="button" className="home-section-retry" onClick={retry}>
+                点击重试
+              </button>
+            </div>
+          ) : items.length === 0 ? (
+            <p className="home-section-empty" data-empty-audio-feed>
+              听书暂时没有内容
+            </p>
+          ) : (
+            <>
+              <ul className="home-audio-feed-grid" data-audio-list>
+                {items.map((book) => (
+                  <li key={book.id || book.title}>
+                    <button
+                      type="button"
+                      className="home-audio-feed-item"
+                      data-audio-item
+                      title={book.title}
+                      onClick={() => nav(listenHref(book))}
+                    >
+                      <span className="home-audio-cover home-audio-feed-cover">
+                        <SafeImage
+                          src={book.cover}
+                          alt=""
+                          fallback={
+                            <span className="home-audio-cover-fallback" aria-hidden>
+                              {(book.title || '听').slice(0, 1)}
+                            </span>
+                          }
+                        />
+                      </span>
+                      <span className="home-audio-copy home-audio-feed-copy">
+                        <strong className="home-audio-name">{book.title}</strong>
+                        <span className="home-audio-meta">
+                          {book.author && <span className="home-audio-author">{book.author}</span>}
+                          {book.category && <span>{book.category}</span>}
                         </span>
-                      }
-                    />
-                  </span>
-                  <span className="home-audio-copy">
-                    <strong className="home-audio-name">{book.title}</strong>
-                    <span className="home-audio-meta">
-                      {book.author && <span className="home-audio-author">{book.author}</span>}
-                      {meta && <span>{meta}</span>}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
+                        {(book.latestChapter || book.listenCount || book.readCntText) && (
+                          <span className="home-audio-meta home-audio-feed-extra">
+                            {book.latestChapter && <span>{book.latestChapter}</span>}
+                            {typeof book.listenCount === 'number' && book.listenCount > 0 && (
+                              <span>{formatCountText(book.listenCount)}人在听</span>
+                            )}
+                            {!book.listenCount && book.readCntText && <span>{book.readCntText}</span>}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {moreError && (
+                <div className="home-section-error" role="alert">
+                  <span className="home-section-error-text">{moreError}</span>
+                  <button type="button" className="home-section-retry" onClick={() => void loadMore()}>
+                    点击重试
+                  </button>
+                </div>
+              )}
+              <div className="home-audio-feed-foot">
+                {hasMore ? (
+                  <button
+                    type="button"
+                    className="discover-more-btn home-audio-feed-more"
+                    disabled={moreLoading}
+                    onClick={() => void loadMore()}
+                  >
+                    {moreLoading ? '加载中…' : '加载更多'}
+                  </button>
+                ) : (
+                  <p className="home-audio-feed-end">
+                    没有更多了{total && total > 0 ? ` · 共 ${total} 本` : ''}
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       )}
-
-      <AudioChannelFeed />
     </section>
   );
 }

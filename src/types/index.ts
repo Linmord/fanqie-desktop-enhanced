@@ -975,7 +975,6 @@ export type SearchTabKey =
   | 'comic'
   | 'audio'
   | 'book'
-  | 'buybook'
   | 'fulltext'
   | 'user';
 
@@ -984,6 +983,7 @@ export interface SearchTabItem {
   id?: string;
   title?: string;
   author?: string;
+  userName?: string;
   cover?: string;
   abstract?: string;
   highlightTitle?: string;

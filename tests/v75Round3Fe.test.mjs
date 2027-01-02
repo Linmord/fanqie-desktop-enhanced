@@ -6,16 +6,22 @@ import { fileURLToPath } from 'node:url';
 
 import {
   SEARCH_TAB_DEFS,
+  filterSearchTabDisplayItems,
   formatCountText,
+  isRemovedSearchTab,
   legacyBooksToTabItems,
   mergeSearchTabPage,
   normalizeSearchTabItem,
   normalizeSearchTabKey,
   normalizeSearchTabPage,
   normalizeSearchTabTabs,
+  searchTabCommunityView,
+  searchTabFulltextView,
   searchTabItemHref,
   searchTabItemKey,
   searchTabItemType,
+  searchTabRowView,
+  searchTabUserView,
 } from '../src/utils/searchTypes.ts';
 import {
   calcReviewDist,
@@ -30,6 +36,7 @@ import {
   groupRankBoards,
   mergeAudioFeedPage,
   mergeAuthorBooksPage,
+  mergeHomeAudioBooks,
   mergeProfileContentPage,
   normalizeAudioFeedPage,
   normalizeAuthorProfilePage,
@@ -49,11 +56,12 @@ const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
 
 /* ------------------------------ 搜索 searchTab ------------------------------ */
 
-test('searchTab：10 个分类顺序与 APP 一致，数字/别名归一', () => {
+test('searchTab：9 个分类顺序与 APP 一致，已移除买书 Tab，数字/别名归一', () => {
   assert.deepEqual(
     SEARCH_TAB_DEFS.map((t) => t.key),
-    ['all', 'community', 'drama', 'manju', 'comic', 'audio', 'book', 'buybook', 'fulltext', 'user'],
+    ['all', 'community', 'drama', 'manju', 'comic', 'audio', 'book', 'fulltext', 'user'],
   );
+  assert.ok(!SEARCH_TAB_DEFS.some((t) => t.key === 'buybook' || t.label === '买书' || t.tabType === 13));
   assert.equal(normalizeSearchTabKey(1), 'all');
   assert.equal(normalizeSearchTabKey(4), 'community');
   assert.equal(normalizeSearchTabKey(11), 'drama');
@@ -61,24 +69,32 @@ test('searchTab：10 个分类顺序与 APP 一致，数字/别名归一', () =>
   assert.equal(normalizeSearchTabKey(8), 'comic');
   assert.equal(normalizeSearchTabKey(2), 'audio');
   assert.equal(normalizeSearchTabKey(3), 'book');
-  assert.equal(normalizeSearchTabKey(13), 'buybook');
+  assert.equal(normalizeSearchTabKey(13), 'all', '买书 tabType 回退综合');
+  assert.equal(normalizeSearchTabKey('buybook'), 'all');
+  assert.equal(normalizeSearchTabKey('买书'), 'all');
   assert.equal(normalizeSearchTabKey(5), 'fulltext');
   assert.equal(normalizeSearchTabKey(6), 'user');
   assert.equal(normalizeSearchTabKey('短剧'), 'drama');
   assert.equal(normalizeSearchTabKey('unknown'), 'all');
+  assert.equal(isRemovedSearchTab({ tabType: 13 }), true);
+  assert.equal(isRemovedSearchTab({ title: '买书' }), true);
+  assert.equal(isRemovedSearchTab({ tabType: 1, title: '综合' }), false);
 });
 
-test('searchTab：响应 tabs 元数据决定顺序与标题，缺失分类自动补齐', () => {
+test('searchTab：响应 tabs 元数据决定顺序与标题，缺失分类自动补齐且过滤买书', () => {
   const tabs = normalizeSearchTabTabs([
     { tabType: 11, title: '短剧' },
     { tabType: 1, title: '综合' },
     { tabType: 19, title: '漫剧' },
+    { tabType: 13, title: '买书' },
+    { tabType: 99, title: '买书' },
   ]);
   assert.equal(tabs[0].key, 'drama');
   assert.equal(tabs[0].label, '短剧');
   assert.equal(tabs[1].key, 'all');
-  assert.equal(tabs.length, 10);
-  assert.equal(new Set(tabs.map((t) => t.key)).size, 10);
+  assert.equal(tabs.length, 9);
+  assert.equal(new Set(tabs.map((t) => t.key)).size, 9);
+  assert.ok(!tabs.some((t) => t.key === 'buybook' || t.label === '买书'));
 });
 
 test('searchTab：条目归一按 type 分发，缺 type 时按标记兜底', () => {
@@ -150,6 +166,115 @@ test('searchTab：分页去重、hasMore 判停、href 路由', () => {
   assert.equal(searchTabItemHref({ type: 'community', id: 'p1', topicId: 't1' }), '/community/topic/t1');
   assert.equal(searchTabItemHref({ type: 'community', id: 'p1' }), '/community/post/p1');
   assert.equal(searchTabItemHref({ type: 'fulltext', id: 'f1' }), '/book/f1');
+});
+
+test('searchTab：综合 Tab 过滤社区与用户条目，专属 Tab 保留', () => {
+  const items = [
+    { type: 'book', id: 'b1', title: '书' },
+    { type: 'community', id: 'p1', title: '帖子' },
+    { type: 'user', id: 'u1', title: '用户' },
+    { type: 'drama', id: 'd1', title: '短剧' },
+  ];
+  const all = filterSearchTabDisplayItems(items, 'all');
+  assert.deepEqual(all.map((i) => i.id), ['b1', 'd1']);
+  assert.equal(filterSearchTabDisplayItems(items, 'community').length, 4, '社区 Tab 原样返回');
+  assert.equal(filterSearchTabDisplayItems(items, 'user').length, 4, '用户 Tab 原样返回');
+});
+
+test('searchTab：社区/用户/全文卡片数据归一与跳转 id', () => {
+  const community = searchTabCommunityView({
+    type: 'community',
+    id: 'p1',
+    topicId: 't1',
+    title: '求电视剧棋魂',
+    highlightTitle: '<em>棋魂</em>讨论',
+    highlightContent: '有人看过<em>棋魂</em>吗',
+    cover: 'https://img/c.jpg',
+    author: '书友甲',
+    commentCount: 12345,
+    visitCount: 358256,
+    likedCount: 88,
+    withBookCount: 3,
+  });
+  assert.equal(community.title, '求电视剧棋魂');
+  assert.equal(community.excerpt, '有人看过<em>棋魂</em>吗');
+  assert.equal(community.cover, 'https://img/c.jpg');
+  assert.equal(community.href, '/community/topic/t1');
+  assert.deepEqual(community.stats, ['1.2万个帖子', '35.8万书友在看', '点赞 88', '涉及 3 本书']);
+
+  const user = searchTabUserView({
+    type: 'user',
+    userId: 'u9',
+    title: '爱看书的猫',
+    avatar: 'https://img/a.jpg',
+    isAuthor: true,
+    description: '写了很多故事',
+  });
+  assert.equal(user.name, '爱看书的猫');
+  assert.equal(user.initial, '爱');
+  assert.equal(user.avatar, 'https://img/a.jpg');
+  assert.equal(user.isAuthor, true);
+  assert.equal(user.userId, 'u9');
+  assert.equal(user.href, '/user/u9');
+  assert.equal(searchTabUserView({ type: 'user', title: '无id用户' }).href, '');
+  assert.equal(searchTabUserView({ type: 'user', id: 'u2', title: '有id用户' }).href, '/user/u2');
+
+  const fulltext = searchTabFulltextView({
+    type: 'fulltext',
+    id: 'f1',
+    title: '序列',
+    highlightContent: '正文<em>命中</em>片段',
+    highlightAbstract: '备用摘要',
+    author: '爱潜水的乌贼',
+    category: '玄幻',
+    creationStatus: '1',
+    readCntText: '35.8万在读',
+    score: 9.1,
+  });
+  assert.equal(fulltext.excerpt, '正文<em>命中</em>片段');
+  assert.equal(fulltext.title, '序列');
+  assert.equal(fulltext.scoreText, '9.1分');
+  assert.equal(fulltext.href, '/book/f1');
+  assert.deepEqual(fulltext.metaParts, ['爱潜水的乌贼', '玄幻', '连载中', '35.8万在读']);
+});
+
+test('searchTab：紧凑列表行数据（书籍/听书/短剧/漫画）', () => {
+  const book = searchTabRowView({
+    type: 'book', id: 'b1', title: '测试书', author: '作者甲', creationStatus: '0',
+    wordCount: 120000, readCount: 358256, score: 5.9,
+  });
+  assert.equal(book.typeTag, '');
+  assert.equal(book.authorText, '作者：作者甲');
+  assert.equal(book.scoreText, '5.9分');
+  assert.deepEqual(book.metaParts, ['已完结', '12万字', '35.8万在读']);
+
+  const audio = searchTabRowView({ type: 'audio', id: 'a1', title: '有声书', author: '主播乙', listenCount: 120000, status: '1' });
+  assert.equal(audio.typeTag, '听书');
+  assert.equal(audio.authorText, '作者：主播乙');
+  assert.deepEqual(audio.metaParts, ['连载中', '12万人在听']);
+
+  const drama = searchTabRowView({ type: 'drama', id: 'd1', title: '短剧', episodeCount: 268, playCount: 358256 });
+  assert.equal(drama.typeTag, '短剧');
+  assert.deepEqual(drama.metaParts, ['共 268 集', '35.8万播放']);
+  const comic = searchTabRowView({ type: 'comic', id: 'c1', title: '漫画', latestChapter: '第 10 话' });
+  assert.equal(comic.typeTag, '漫画');
+});
+
+test('发现页听书：榜单与频道合并去重，榜单在前且限制条数', () => {
+  const primary = [
+    { id: 'b1', title: '榜一' },
+    { id: 'b2', title: '榜二' },
+    { id: 'b3', title: '榜三' },
+  ];
+  const secondary = [
+    { id: 'b2', title: '重复' },
+    { id: 'f1', title: '频道一' },
+    { id: 'f1', title: '频道重复' },
+    { id: 'f2', title: '频道二' },
+  ];
+  const merged = mergeHomeAudioBooks(primary, secondary, 2);
+  assert.deepEqual(merged.map((b) => b.id), ['b1', 'b2', 'f1', 'f2']);
+  assert.equal(mergeHomeAudioBooks([], secondary, 2).length, 3);
 });
 
 test('searchTab：数量格式化与旧搜索回退转换', () => {
@@ -438,7 +563,9 @@ test('页面接线：新 RPC 方法、路由、安全渲染与占位清除', () 
   assert.match(searchCard, /parseHighlight/);
 
   const searchPage = read('src/pages/Search/index.tsx');
-  assert.match(searchPage, /暂无买书结果/);
+  assert.ok(!searchPage.includes('暂无买书结果'), '买书空态已移除');
+  assert.ok(!/tab === 'buybook'/.test(searchPage));
+  assert.match(searchPage, /filterSearchTabDisplayItems/);
   assert.match(searchPage, /scrollIntoView/);
 
   const reviews = read('src/pages/BookReviews/index.tsx');
@@ -463,9 +590,15 @@ test('页面接线：新 RPC 方法、路由、安全渲染与占位清除', () 
 
   const audio = read('src/pages/Home/AudioRankSection.tsx');
   assert.match(audio, /api\.audioFeed\(/);
+  assert.match(audio, /api\.rankBoard\('audio_hot'/);
   assert.match(audio, /buildAudioFeedParams/);
   assert.match(audio, /mergeAudioFeedPage/);
-  assert.match(audio, /听书频道/);
+  assert.match(audio, /mergeHomeAudioBooks/);
+  assert.ok(!audio.includes('>听书频道<'), '独立听书频道标题已合并');
+  assert.ok(!audio.includes('>听书榜<'), '独立听书榜标题已合并');
+  assert.ok(!audio.includes('home-audio-feed-title'), '旧独立 feed 标题已删除');
+  assert.ok(!audio.includes('AudioChannelFeed'), '旧双区块组件已删除');
+  assert.equal((audio.match(/<h2\b/g) || []).length, 1, '听书区块只有一个标题');
 
   const home = read('src/pages/Home/index.tsx');
   assert.match(home, /groupRankBoards/);
