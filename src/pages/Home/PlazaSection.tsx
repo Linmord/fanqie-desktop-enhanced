@@ -4,7 +4,7 @@ import { ReloadOutlined, RightOutlined } from '@ant-design/icons';
 import CommunityCard from '@/components/CommunityCard';
 import ErrorRetry from '@/components/ErrorRetry';
 import InlineLoading from '@/components/InlineLoading';
-import { communityTopicPath } from '@/services/communityApi';
+import { communityPostPath, communityTopicPath } from '@/services/communityApi';
 import {
   appendPlazaPage,
   canLoadMorePlaza,
@@ -128,7 +128,7 @@ export default function PlazaSection() {
   const openCard = (cardId: string, kind: string) => {
     if (!cardId) return;
     if (kind === 'post') {
-      nav(`/plaza/post/${encodeURIComponent(cardId)}`, { state: { fromPlaza: true } });
+      nav(communityPostPath(cardId), { state: { fromPlaza: true } });
       return;
     }
     nav(communityTopicPath(cardId), { state: { fromCommunity: true } });

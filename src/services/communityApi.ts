@@ -15,6 +15,7 @@ import {
   type CommentListResult,
   type MessageCaller,
 } from './messagesApi.ts';
+import type { SearchTabItem } from '../types/index.ts';
 
 type Raw = Record<string, unknown>;
 
@@ -551,6 +552,11 @@ export interface CommunityPost {
   time: number;
   replyCount: number;
   diggCount: number;
+  /** r4 互动字段 */
+  likedCount: number;
+  likeCount: number;
+  isLiked: boolean;
+  liked: boolean;
   collectCount: number;
   forwardCount: number;
   images: string[];
@@ -558,6 +564,12 @@ export interface CommunityPost {
   forum: CommunityForum | null;
   topic: CommunityTopicRef | null;
   tags: string[];
+  forumBookId: string;
+  groupId: string;
+  relativeId: string;
+  relativeType: string;
+  serviceId: string;
+  sourceType: string;
 }
 
 export interface CommunityPostDetailResult {
@@ -656,6 +668,18 @@ export interface CommunityHotSearchResult {
   kind: string;
   items: HotSearchItem[];
   updateDate: string;
+  message: string;
+}
+
+export interface CommunityTopicSearchResult {
+  query: string;
+  items: SearchTabItem[];
+  hasMore: boolean;
+  nextOffset: number;
+  passback: string;
+  total: number;
+  searchId: string;
+  source: string;
   message: string;
 }
 
@@ -1090,7 +1114,11 @@ export function normalizeCommunityPost(raw: unknown): CommunityPost | null {
     userId: postAuthorId,
     time: toCount(pickAny(src, ['time', 'createTime', 'create_time', 'publishTime', 'publish_time'])),
     replyCount: toCount(pickAny(src, ['replyCount', 'reply_count', 'commentCount', 'comment_count'])),
-    diggCount: toCount(pickAny(src, ['diggCount', 'digg_count', 'likeCount', 'like_count'])),
+    diggCount: toCount(pickAny(src, ['diggCount', 'digg_count', 'likeCount', 'like_count', 'likedCount', 'liked_count'])),
+    likedCount: toCount(pickAny(src, ['likedCount', 'liked_count', 'likeCount', 'like_count', 'diggCount', 'digg_count'])),
+    likeCount: toCount(pickAny(src, ['likeCount', 'like_count', 'likedCount', 'liked_count', 'diggCount', 'digg_count'])),
+    isLiked: toBool(pickAny(src, ['isLiked', 'is_liked', 'liked'])),
+    liked: toBool(pickAny(src, ['liked', 'isLiked', 'is_liked'])),
     collectCount: toCount(pickAny(src, ['collectCount', 'collect_count', 'favoriteCount', 'favorite_count'])),
     forwardCount: toCount(pickAny(src, ['forwardCount', 'forward_count', 'shareCount', 'share_count'])),
     images,
@@ -1098,6 +1126,12 @@ export function normalizeCommunityPost(raw: unknown): CommunityPost | null {
     forum,
     topic,
     tags: normalizeTags(pickAny(src, ['tags', 'topicTags', 'topic_tags'])),
+    forumBookId: pickText(src, ['forumBookId', 'forum_book_id', 'bookId', 'book_id']),
+    groupId: pickText(src, ['groupId', 'group_id']),
+    relativeId: pickText(src, ['relativeId', 'relative_id']),
+    relativeType: pickText(src, ['relativeType', 'relative_type']),
+    serviceId: pickText(src, ['serviceId', 'service_id']),
+    sourceType: pickText(src, ['sourceType', 'source_type']),
   };
 }
 
@@ -1243,7 +1277,8 @@ export function parseHotSearchSchema(schema: unknown): {
   const qs = text.slice(idx + 1).split('#')[0];
   try {
     const params = new URLSearchParams(qs);
-    out.query = (params.get('directQueryWord') || params.get('query') || params.get('q') || '').trim();
+    // query 必须逐字符原样透传（热搜词可能含连续点号），不能 trim/截断
+    out.query = params.get('directQueryWord') || params.get('query') || params.get('q') || '';
     out.tabType = toCount(params.get('directTabType') || params.get('tabType') || '');
     out.searchSource = (params.get('search_source') || params.get('searchSource') || '').trim();
     out.source = toCount(params.get('source') || '');
@@ -1260,6 +1295,14 @@ export function normalizeHotSearchItem(raw: unknown): HotSearchItem | null {
   if (!title) return null;
   const schema = pickText(src, ['schema', 'url', 'jumpUrl', 'jump_url']);
   const parsed = parseHotSearchSchema(schema);
+  let rawQuery = '';
+  for (const key of ['query', 'directQueryWord']) {
+    const value = toText(src[key]);
+    if (value !== '') {
+      rawQuery = value;
+      break;
+    }
+  }
   return {
     rank: toCount(pickAny(src, ['rank', 'index', 'position'])),
     title,
@@ -1270,7 +1313,7 @@ export function normalizeHotSearchItem(raw: unknown): HotSearchItem | null {
     isHot: toBool(pickAny(src, ['isHot', 'is_hot', 'hot'])),
     label: pickText(src, ['label', 'labelText', 'label_text', 'labelName', 'tag']),
     schema,
-    query: pickText(src, ['query', 'directQueryWord']) || parsed.query || title,
+    query: rawQuery || parsed.query || title,
     tabType: toCount(pickAny(src, ['tabType', 'tab_type'])) || parsed.tabType || 4,
     searchSource: pickText(src, ['searchSource', 'search_source']) || parsed.searchSource || 'rank_list',
     source: toCount(pickAny(src, ['source'])) || parsed.source || 59,
@@ -1343,6 +1386,95 @@ export function normalizeCommunitySearch(raw: unknown, fallbackQuery = ''): Comm
   };
 }
 
+export function normalizeCommunityTopicSearchItem(raw: unknown): SearchTabItem | null {
+  const src = asRecord(raw);
+  if (Object.keys(src).length === 0) return null;
+  const id = pickText(src, ['topicId', 'topic_id', 'id', 'recommendGroupId', 'recommend_group_id']);
+  const title = pickText(src, ['topicTitle', 'topic_title', 'title']);
+  if (!id && !title) return null;
+  const abstract = pickText(src, ['abstract', 'content', 'topicContent', 'topic_content']);
+  const rawHighlightTitle = toText(src.highlightTitle ?? src.highlight_title);
+  const rawHighlightContent = toText(
+    src.highlightContent ?? src.highlight_content ?? src.highlightAbstract ?? src.highlight_abstract,
+  );
+  const item: SearchTabItem = {
+    type: 'community',
+    id,
+    topicId: id,
+    recommendGroupId: pickText(src, ['recommendGroupId', 'recommend_group_id']) || id,
+    title,
+    cover: pickRealMediaUrl(src, ['cover', 'topicCover', 'topic_cover', 'coverUrl', 'cover_url']),
+    abstract,
+    highlightTitle: rawHighlightTitle || undefined,
+    highlightContent: rawHighlightContent || abstract || undefined,
+    highlightAbstract: rawHighlightContent || undefined,
+    commentCount: toCount(pickAny(src, ['commentCount', 'comment_count'])),
+    visitCount: toCount(pickAny(src, ['visitCount', 'visit_count'])),
+    likedCount: toCount(pickAny(src, ['likedCount', 'liked_count', 'diggCount', 'digg_count'])),
+    schema: pickText(src, ['schema']),
+  };
+  const withBookCount = toCount(pickAny(src, ['withBookCount', 'with_book_count']));
+  if (withBookCount > 0) item.withBookCount = withBookCount;
+  const userId = pickText(src, ['userId', 'user_id']);
+  if (userId) item.userId = userId;
+  // 契约：仅当上游明确提供昵称时输出，不拿示例评论者冒充作者
+  const userName = pickText(src, ['userName', 'user_name', 'authorName', 'author_name', 'nickname']);
+  if (userName) item.userName = userName;
+  return item;
+}
+
+export function normalizeCommunityTopicSearch(raw: unknown, fallbackQuery = ''): CommunityTopicSearchResult {
+  const src = asRecord(raw);
+  const items = toRawList(pickAny(src, ['items', 'data', 'list', 'results']))
+    .map(normalizeCommunityTopicSearchItem)
+    .filter((item): item is SearchTabItem => !!item);
+  const nextOffsetRaw = pickAny(src, ['nextOffset', 'next_offset', 'offset']);
+  const nextOffset = nextOffsetRaw !== undefined ? toCount(nextOffsetRaw) : 0;
+  const passback = toText(pickAny(src, ['passback', 'cursor']));
+  const rawQuery = toText(src.query);
+  const query = rawQuery !== '' ? rawQuery : toText(fallbackQuery);
+  const total = toCount(pickAny(src, ['total', 'totalCount', 'total_count']));
+  return {
+    query,
+    items,
+    hasMore: toBool(pickAny(src, ['hasMore', 'has_more'])) && items.length > 0 && (passback !== '' || nextOffset > 0),
+    nextOffset,
+    passback,
+    total: total > 0 ? total : items.length,
+    searchId: pickText(src, ['searchId', 'search_id']),
+    source: pickText(src, ['source']),
+    message: pickText(src, ['message', 'msg', 'error', 'errorMessage', 'error_message']),
+  };
+}
+
+export function appendCommunityTopicSearchPage(
+  previous: CommunityTopicSearchResult,
+  next: CommunityTopicSearchResult,
+): CommunityTopicSearchResult {
+  const seen = new Set(previous.items.map((item) => `${item.type || ''}:${item.id || item.title || ''}`));
+  const appended: SearchTabItem[] = [];
+  for (const item of next.items) {
+    const key = `${item.type || ''}:${item.id || item.title || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    appended.push(item);
+  }
+  const cursorAdvanced = next.nextOffset > previous.nextOffset
+    || (next.passback !== '' && next.passback !== previous.passback);
+  const items = [...previous.items, ...appended];
+  return {
+    ...previous,
+    query: next.query || previous.query,
+    items,
+    hasMore: next.hasMore && next.items.length > 0 && appended.length > 0 && cursorAdvanced,
+    nextOffset: cursorAdvanced ? next.nextOffset : previous.nextOffset,
+    passback: cursorAdvanced && next.passback !== '' ? next.passback : previous.passback,
+    total: Math.max(next.total || 0, previous.total || 0, items.length),
+    searchId: next.searchId || previous.searchId,
+    source: next.source || previous.source,
+  };
+}
+
 export function normalizeCommunitySearchCue(raw: unknown): CommunitySearchCueResult {
   const src = asRecord(raw);
   const cues: string[] = [];
@@ -1386,6 +1518,10 @@ export interface CommunityPostDetailParams {
   groupId?: string;
   bookId?: string;
   serviceId?: string;
+  forumBookId?: string;
+  relativeId?: string;
+  relativeType?: string;
+  sourceType?: string;
 }
 
 export interface CommunityCommentDetailParams {
@@ -1427,6 +1563,12 @@ export interface CommunitySearchParams {
   tabType?: string | number;
 }
 
+export interface CommunityTopicSearchParams {
+  query: string;
+  offset?: number;
+  passback?: string;
+}
+
 export function communityFeedParams(input: CommunityFeedParams = {}): Record<string, unknown> {
   const params: Record<string, unknown> = { tab: normalizeTabKey(input.tab ?? 'common') };
   if (input.cursor) params.cursor = { ...input.cursor };
@@ -1439,7 +1581,11 @@ export function communityPostDetailParams(input: CommunityPostDetailParams): Rec
   if (input.kind) params.kind = toText(input.kind);
   if (input.groupId) params.groupId = toText(input.groupId);
   if (input.bookId) params.bookId = toText(input.bookId);
+  if (input.forumBookId) params.forumBookId = toText(input.forumBookId);
   if (input.serviceId) params.serviceId = toText(input.serviceId);
+  if (input.relativeId) params.relativeId = toText(input.relativeId);
+  if (input.relativeType) params.relativeType = toText(input.relativeType);
+  if (input.sourceType) params.sourceType = toText(input.sourceType);
   return params;
 }
 
@@ -1461,6 +1607,7 @@ export function communityTopicDetailParams(input: CommunityTopicDetailParams): R
 }
 
 export function communitySearchParams(input: CommunitySearchParams): Record<string, unknown> {
+  // 旧 communitySearch 兼容入口保持历史 trim 行为；热搜/社区搜索走 communityTopicSearchParams（原样 query）
   const params: Record<string, unknown> = { query: toText(input.query).trim() };
   if (input.offset !== undefined && Number.isFinite(input.offset) && input.offset >= 0) {
     params.offset = Math.floor(input.offset);
@@ -1476,6 +1623,18 @@ export function communitySearchParams(input: CommunitySearchParams): Record<stri
   if (input.tabType !== undefined && input.tabType !== '') {
     const n = Number(input.tabType);
     params.tabType = Number.isFinite(n) && String(input.tabType).trim() !== '' ? n : input.tabType;
+  }
+  return params;
+}
+
+export function communityTopicSearchParams(input: CommunityTopicSearchParams): Record<string, unknown> {
+  // query 原样透传：不 trim、不折叠点号、不加省略号
+  const params: Record<string, unknown> = { query: toText(input.query) };
+  if (input.offset !== undefined && Number.isFinite(input.offset) && input.offset >= 0) {
+    params.offset = Math.floor(input.offset);
+  }
+  if (input.passback !== undefined && input.passback !== '') {
+    params.passback = toText(input.passback);
   }
   return params;
 }
@@ -1530,9 +1689,10 @@ export interface CommunitySearchPathOptions {
 }
 
 export function communitySearchPath(query: string, options: CommunitySearchPathOptions = {}): string {
-  const text = toText(query).trim();
+  // 非空白 query 必须逐字符原样保留（连续点号不折叠）；仅纯空白视为空
+  const text = toText(query);
   const parts: string[] = [];
-  if (text) parts.push(`q=${encodeURIComponent(text)}`);
+  if (text.trim()) parts.push(`q=${encodeURIComponent(text)}`);
   if (options.searchSource) parts.push(`searchSource=${encodeURIComponent(String(options.searchSource))}`);
   if (options.tabType !== undefined && options.tabType !== '') {
     parts.push(`tabType=${encodeURIComponent(String(options.tabType))}`);
@@ -1547,7 +1707,7 @@ export function communitySearchPath(query: string, options: CommunitySearchPathO
 export function hotSearchSearchPath(
   item: Pick<HotSearchItem, 'title'> & Partial<Pick<HotSearchItem, 'query' | 'tabType' | 'searchSource' | 'source'>>,
 ): string {
-  const query = toText(item.query).trim() || toText(item.title).trim();
+  const query = toText(item.query) || toText(item.title);
   return communitySearchPath(query, {
     ...(item.searchSource ? { searchSource: item.searchSource } : {}),
     ...(item.tabType ? { tabType: item.tabType } : {}),
@@ -1613,6 +1773,18 @@ export async function communityTopicFeed(
 ): Promise<CommunityTopicFeedResult> {
   const raw = await caller<unknown>('communityTopicFeed', communityTopicFeedParams(params));
   return normalizeCommunityTopicFeed(raw, params.tagId || '1');
+}
+
+export async function communityTopicSearch(
+  params: CommunityTopicSearchParams,
+  caller: MessageCaller = call,
+): Promise<CommunityTopicSearchResult> {
+  const query = toText(params.query);
+  if (query === '') {
+    return { query: '', items: [], hasMore: false, nextOffset: 0, passback: '', total: 0, searchId: '', source: '', message: '' };
+  }
+  const raw = await caller<unknown>('communityTopicSearch', communityTopicSearchParams(params));
+  return normalizeCommunityTopicSearch(raw, query);
 }
 
 export async function searchCommunity(

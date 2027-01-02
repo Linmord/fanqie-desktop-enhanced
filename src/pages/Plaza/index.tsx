@@ -10,6 +10,7 @@ import ErrorRetry from '@/components/ErrorRetry';
 import InlineLoading from '@/components/InlineLoading';
 import NameAvatar from '@/components/NameAvatar';
 import SafeImage from '@/components/SafeImage';
+import { communityPostPath } from '@/services/communityApi';
 import {
   appendPlazaPage,
   canLoadMorePlaza,
@@ -259,7 +260,7 @@ export default function Plaza() {
         readPlazaScrollTop(plazaScrollContainer(pageRef.current)),
       );
     }
-    nav(`/plaza/post/${encodeURIComponent(id)}`, { state: { fromPlaza: true } });
+    nav(communityPostPath(id), { state: { fromPlaza: true } });
   };
 
   const renderFeedItem = (item: FeedItem, index: number) => {

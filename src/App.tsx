@@ -30,7 +30,6 @@ const Messages = lazy(() => import('./pages/Messages'));
 const Notifications = lazy(() => import('./pages/Messages/Notifications'));
 const Groups = lazy(() => import('./pages/Messages/Groups'));
 const GroupChat = lazy(() => import('./pages/Messages/GroupChat'));
-const PostDetail = lazy(() => import('./pages/Plaza/PostDetail'));
 const Community = lazy(() => import('./pages/Community'));
 const CommunityPostDetail = lazy(() => import('./pages/Community/PostDetail'));
 const CommunityTopicDetail = lazy(() => import('./pages/Community/TopicDetail'));
@@ -148,7 +147,7 @@ export default function App() {
           {/* 社区广场（只读浏览） */}
           {/* 「广场」内容已融合进发现页；老链接跳到发现页的广场区块 */}
           <Route path="/plaza" element={<Navigate to="/#plaza" replace />} />
-          <Route path="/plaza/post/:postId" element={<Page><PostDetail /></Page>} />
+          <Route path="/plaza/post/:postId" element={<Page><CommunityPostDetail /></Page>} />
           {/* 社区广场（APP 书架推荐入口，只读浏览） */}
           <Route path="/community" element={<Page><Community /></Page>} />
           <Route path="/community/post/:postId" element={<Page><CommunityPostDetail /></Page>} />

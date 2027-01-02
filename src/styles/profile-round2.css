@@ -684,6 +684,20 @@ button.review-name.review-author-link:hover,
   overflow-wrap: anywhere;
 }
 
+.shelf-circle-chip.is-selected .mp-avatar {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft), 0 0 0 3px var(--accent);
+}
+
+.shelf-circle-chip.is-selected .shelf-circle-name {
+  color: var(--accent-text);
+  font-weight: 650;
+}
+
+.shelf-circle-sort {
+  margin: 8px 0 10px;
+}
+
 .shelf-circles-full {
   display: flex;
   flex-direction: column;

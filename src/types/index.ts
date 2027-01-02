@@ -1030,6 +1030,7 @@ export interface SearchTabItem {
   encodeUserId?: string;
   recommendText?: string;
   description?: string;
+  schema?: string;
 }
 
 export interface SearchTabMeta {

@@ -615,14 +615,14 @@ test('页面接线：社区热搜走社区搜索并带上下文；作者可跳�
   const search = read('src/pages/Community/CommunitySearch.tsx');
   assert.match(search, /searchParams\.get\('searchSource'\)/);
   assert.match(search, /searchParams\.get\('tabType'\)/);
-  assert.match(search, /\.\.\.searchContext/);
-  assert.match(search, /pl-feed cm-feed/);
-  assert.match(search, /communityCommentPath/);
+  assert.match(search, /communityTopicSearch/);
+  assert.match(search, /search-tab-grid is-community/);
+  assert.match(search, /SearchTabCard/);
 
   const card = read('src/components/CommunityCard.tsx');
   assert.match(card, /userProfilePath\(authorId\)/);
   const post = read('src/pages/Community/PostDetail.tsx');
-  assert.match(post, /post\.userId \|\| post\.authorId/);
+  assert.match(post, /post\.authorId \|\| post\.userId/);
 
   const layout = read('src/components/Layout/index.tsx');
   assert.ok(!layout.includes("to: '/circles'"));
@@ -633,9 +633,9 @@ test('页面接线：社区热搜走社区搜索并带上下文；作者可跳�
   const circleTab = read('src/pages/Bookshelf/CirclesTab.tsx');
   assert.match(circleTab, /api\.circleSync\(/);
   assert.match(circleTab, /暂未加入圈子/);
-  assert.match(circleTab, /shelf-circles-more/);
+  assert.match(circleTab, /shelf-circle-more-tile/);
   assert.ok(!circleTab.includes('暂时无法支持订阅'));
-  assert.match(circleTab, /circlePath\(circle\.id\)/);
+  assert.match(circleTab, /circleFeed\(/);
 
   const ws = read('src/services/ws.ts');
   for (const method of ['bookReviewLike', 'bookReviewReplies', 'userProfile', 'userBookshelf', 'userReviews', 'circleSync']) {

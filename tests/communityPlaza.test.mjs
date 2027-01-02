@@ -882,9 +882,9 @@ test('路由与入口接线：/community 五个路由、侧栏只保留一个社
   assert.match(card, /cm-card-forum/);
 
   const searchPage = read('src/pages/Community/CommunitySearch.tsx');
-  assert.match(searchPage, /searchCommunity/);
-  assert.match(searchPage, /communityForumPath/);
-  assert.match(searchPage, /communityPostPath/);
+  assert.match(searchPage, /communityTopicSearch/);
+  assert.match(searchPage, /SearchTabCard/);
+  assert.match(searchPage, /search-tab-grid is-community/);
   assert.match(searchPage, /社区搜索/);
 
   const topicPage = read('src/pages/Community/TopicDetail.tsx');

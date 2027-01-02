@@ -494,6 +494,7 @@ button.mp-summary-card:hover {
   color: var(--text-primary);
   font-size: 13px;
   font-family: inherit;
+  white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
