@@ -27,11 +27,11 @@ test('发现页听书榜：只取 audio_hot 一个榜单，未下发时返回 nu
   assert.equal(selectHomeAudioBoard([null, undefined].filter(Boolean)), null);
 });
 
-test('发现页榜单 tab：过滤 random 与已独立展示的 audio_hot，避免同页重复听书榜', () => {
+test('发现页榜单 tab：放行听书榜 audio_hot，过滤 random/audio/audio_full_rank', () => {
   assert.equal(isHomeRankTabBoard('recommend'), true);
   assert.equal(isHomeRankTabBoard('drama'), true);
   assert.equal(isHomeRankTabBoard('random'), false);
-  assert.equal(isHomeRankTabBoard('audio_hot'), false);
+  assert.equal(isHomeRankTabBoard('audio_hot'), true);
   assert.equal(isHomeRankTabBoard('audio'), false);
   assert.equal(isHomeRankTabBoard('audio_full_rank'), false);
   assert.equal(isHomeRankTabBoard(''), false);
@@ -146,13 +146,13 @@ test('v7.5.1 R2 源码接线：侧栏入口去重、左下去头像、旧路由�
   assert.ok(downloadsPanel.includes("nav('/downloads')"), '下载面板保留「打开下载页」跳转');
 
   const home = read('src/pages/Home/index.tsx');
-  assert.ok(home.includes('<AudioRankSection embedded />'), '听书收进榜单集合内容区');
-  assert.ok(home.includes('<PlazaSection embedded />'), '广场收进榜单集合内容区');
-  assert.ok(!home.includes('<AudioRankSection />'), '榜单集合上方不再有独立听书块');
+  assert.ok(home.includes('<PlazaSection embedded compact />'), '广场收进榜单集合内容区并启用紧凑卡片');
+  assert.ok(!home.includes('<AudioRankSection'), '首页不再渲染独立听书区块组件');
   assert.ok(!home.includes('<PlazaSection />'), '页面底部不再有独立广场块');
-  assert.ok(home.includes("data-rank-group=\"audio\""), '一级分类含听书 chip');
-  assert.ok(home.includes("data-rank-group=\"plaza\""), '一级分类含广场 chip');
-  assert.ok(home.includes('canRefresh = active !== \'audio_hot\' && !specialView'), '听书/广场时隐藏换一批');
+  assert.ok(!home.includes("data-rank-group=\"audio\""), '听书不再是一级分类 chip');
+  assert.ok(home.includes("data-rank-group=\"plaza\""), '一级分类保留广场 chip');
+  assert.ok(home.includes("active !== 'audio_hot' && !plazaOpen"), '听书榜/广场时隐藏换一批');
+  assert.ok(!home.includes('rank-group-count'), '一级分类 chip 不再显示数字');
   assert.ok(home.includes('点击重试'), '榜单加载失败提供点击重试而非无限转圈');
 
   const audioSection = read('src/pages/Home/AudioRankSection.tsx');

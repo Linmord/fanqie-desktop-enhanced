@@ -1738,12 +1738,6 @@ button.review-name.review-author-link:hover,
   color: var(--on-accent);
 }
 
-.rank-group-count {
-  font-size: 11px;
-  font-weight: 500;
-  opacity: 0.75;
-}
-
 .rank-cover-fallback {
   position: absolute;
   inset: 0;

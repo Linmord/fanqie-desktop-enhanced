@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import * as api from '@/services/api';
 import InlineLoading from '@/components/InlineLoading';
 import BookBadges from '@/components/BookBadges';
-import AudioRankSection from './AudioRankSection';
 import PlazaSection from './PlazaSection';
 import type { Book, RankBoardItem, RankBoardMeta } from '@/types';
 import { humanizeError } from '@/utils/toast';
@@ -12,6 +11,7 @@ import { isHomeRankTabBoard } from '@/utils/audioZone';
 import { formatCountText } from '@/utils/searchTypes';
 import {
   groupRankBoards,
+  homeGroupTabLabel,
   normalizeRankItem,
   rankBoardGroupKey,
   rankItemCover,
@@ -24,8 +24,9 @@ import {
 
 // 每个榜的当前批次存在本地，刷新页面时原样恢复，不再重新请求
 const BOARD_CACHE_KEY = 'fanqie.board.v4.';
-// 上次看的榜：从书详情返回首页时不要把用户甩回「推荐榜」
-const HOME_TAB_KEY = 'fanqie.home.tab';
+// 上次看的榜：从书详情返回首页时不要把用户甩回「推荐榜」；v2 让老用户升级后默认落在「书城首页」
+const HOME_TAB_KEY = 'fanqie.home.tab.v2';
+const DEFAULT_HOME_TAB = 'home_finish';
 
 // App 榜单里带 read_count（「xx 人在读」的原始数），转成和 App 一样的口语写法
 function readCountText(n?: number): string {
@@ -36,8 +37,6 @@ function readCountText(n?: number): string {
 }
 
 type BoardData = { books: RankBoardItem[]; desc: string };
-// 榜单集合里的两个特殊视图：听书 / 广场（各自有独立 state，不参与榜单 tab 的 active）
-type HomeSpecialView = 'audio' | 'plaza';
 type BoardCache = { round: number; books: RankBoardItem[]; desc: string };
 
 function normalizeRankBooks(raw: unknown): RankBoardItem[] {
@@ -73,6 +72,11 @@ function writeBoardCache(id: string, round: number, books: RankBoardItem[], desc
   }
 }
 
+function defaultHomeTabId(list: readonly RankBoardMeta[]): string {
+  const groups = groupRankBoards(list.filter((b) => isHomeRankTabBoard(b.id)));
+  return groups[0]?.boards[0]?.id || DEFAULT_HOME_TAB;
+}
+
 function RefreshIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -87,7 +91,7 @@ export default function Home() {
   const { hash } = useLocation();
   const [boards, setBoards] = useState<RankBoardMeta[]>([]);
   const [active, setActive] = useState(() => {
-    try { return localStorage.getItem(HOME_TAB_KEY) || 'recommend'; } catch { return 'recommend'; }
+    try { return localStorage.getItem(HOME_TAB_KEY) || DEFAULT_HOME_TAB; } catch { return DEFAULT_HOME_TAB; }
   });
   // 每个榜自己的第几批：切榜不动别人的批次，切回来还是原来那批
   const [rounds, setRounds] = useState<Record<string, number>>({});
@@ -103,7 +107,7 @@ export default function Home() {
   const [boardsRetryKey, setBoardsRetryKey] = useState(0);
   const [boardRetryTick, setBoardRetryTick] = useState(0);
   const [groupOverride, setGroupOverride] = useState<RankBoardGroupKey | null>(null);
-  const [specialView, setSpecialView] = useState<HomeSpecialView | null>(null);
+  const [plazaOpen, setPlazaOpen] = useState(false);
   const inflight = useRef<Set<string>>(new Set());
   const openSeqRef = useRef(0);
 
@@ -130,13 +134,18 @@ export default function Home() {
     try { localStorage.setItem(HOME_TAB_KEY, active); } catch { /* 存不了就退回默认榜 */ }
   }, [active]);
 
-  // 旧入口 /audio、/plaza 重定向到 /#audio、/#plaza：切到榜单集合里的对应视图并定位
+  // 旧入口 /audio、/plaza 重定向到 /#audio、/#plaza：/audio 现在对应小说组里的听书榜 tab，/plaza 打开广场视图
   useEffect(() => {
     if (hash !== '#audio' && hash !== '#plaza') return;
-    const id = hash.slice(1);
-    setSpecialView(id === 'audio' ? 'audio' : 'plaza');
+    if (hash === '#audio') {
+      setPlazaOpen(false);
+      setGroupOverride(null);
+      setActive('audio_hot');
+      return;
+    }
+    setPlazaOpen(true);
     const scrollToAnchor = () => {
-      const el = document.getElementById(id);
+      const el = document.getElementById('plaza');
       if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
     };
     const raf = requestAnimationFrame(scrollToAnchor);
@@ -170,7 +179,7 @@ export default function Home() {
         setBoards(list);
         setRounds(restoredRounds);
         setStore(restoredStore);
-        setActive((cur) => (list.some((b) => isHomeRankTabBoard(b.id) && b.id === cur) ? cur : 'recommend'));
+        setActive((cur) => (list.some((b) => isHomeRankTabBoard(b.id) && b.id === cur) ? cur : defaultHomeTabId(list)));
         setHydrated(true);
       })
       .catch((e: unknown) => {
@@ -239,12 +248,12 @@ export default function Home() {
     nav(`/reader/${encodeURIComponent(textId)}?listen=1`);
   }, [nav]);
 
-  // 榜单 tab：random 是换一批的兜底通道；听书数据在上方合并的「听书」区块统一呈现，不重复出 tab
+  // 榜单 tab：random 是换一批的兜底通道；听书榜（audio_hot）并进「小说」组正常展示
   const tabs = boards.filter((b) => isHomeRankTabBoard(b.id));
   const groups = useMemo(() => groupRankBoards(tabs), [tabs]);
   const activeGroupKey = useMemo<RankBoardGroupKey>(() => {
     const found = groups.find((g) => g.boards.some((b) => b.id === active));
-    return found?.key || groups[0]?.key || 'classic';
+    return found?.key || groups[0]?.key || 'home';
   }, [groups, active]);
   const currentGroupKey: RankBoardGroupKey =
     groupOverride && groups.some((g) => g.key === groupOverride) ? groupOverride : activeGroupKey;
@@ -253,7 +262,7 @@ export default function Home() {
   const activeGroup = rankBoardGroupKey(board ?? { id: active, group: '' });
 
   const selectGroup = useCallback((nextKey: RankBoardGroupKey) => {
-    setSpecialView(null);
+    setPlazaOpen(false);
     setGroupOverride(nextKey);
     const target = groups.find((g) => g.key === nextKey);
     const first = target?.boards[0];
@@ -261,14 +270,12 @@ export default function Home() {
   }, [groups, active]);
 
   const selectBoard = useCallback((id: string, groupKey: RankBoardGroupKey) => {
-    setSpecialView(null);
+    setPlazaOpen(false);
     setGroupOverride(groupKey);
     setActive(id);
   }, []);
 
-  const selectSpecial = useCallback((view: HomeSpecialView) => {
-    setSpecialView(view);
-  }, []);
+  const openPlaza = useCallback(() => setPlazaOpen(true), []);
 
   // 换一批：只把当前榜的批次加一，触发上面那个 effect 重新拉一次
   const refresh = useCallback(() => {
@@ -284,13 +291,11 @@ export default function Home() {
     ? '刷会儿短剧'
     : activeGroup === 'manju'
       ? '刷会儿漫剧'
-      : activeGroup === 'audio'
-        ? '听书精选'
-        : activeGroup === 'short'
-          ? '短篇精选'
-          : '发现好书';
-  // 番茄听书榜是按实时听书热度排的固定榜单，不给「换一批」
-  const canRefresh = active !== 'audio_hot' && !specialView;
+      : activeGroup === 'short'
+        ? '短篇精选'
+        : '发现好书';
+  // 番茄听书榜是按实时听书热度排的固定榜单，不给「换一批」；广场视图也隐藏榜单换一批
+  const canRefresh = active !== 'audio_hot' && !plazaOpen;
 
   return (
     <div className="rank-page">
@@ -337,37 +342,26 @@ export default function Home() {
                 <button
                   key={g.key}
                   type="button"
-                  className={`rank-group-chip${!specialView && currentGroupKey === g.key ? ' active' : ''}`}
+                  className={`rank-group-chip${!plazaOpen && currentGroupKey === g.key ? ' active' : ''}`}
                   data-rank-group={g.key}
                   onClick={() => selectGroup(g.key)}
                 >
                   {g.label}
-                  <span className="rank-group-count">{g.boards.length}</span>
                 </button>
               ))}
               <button
                 type="button"
-                className={`rank-group-chip${specialView === 'audio' ? ' active' : ''}`}
-                data-rank-group="audio"
-                onClick={() => selectSpecial('audio')}
-              >
-                听书
-              </button>
-              <button
-                type="button"
-                className={`rank-group-chip${specialView === 'plaza' ? ' active' : ''}`}
+                className={`rank-group-chip${plazaOpen ? ' active' : ''}`}
                 data-rank-group="plaza"
-                onClick={() => selectSpecial('plaza')}
+                onClick={openPlaza}
               >
                 广场
               </button>
             </div>
           )}
 
-          {specialView === 'audio' ? (
-            <AudioRankSection embedded />
-          ) : specialView === 'plaza' ? (
-            <PlazaSection embedded />
+          {plazaOpen ? (
+            <PlazaSection embedded compact />
           ) : (
             <>
           <nav className="rank-tabs" aria-label="榜单列表">
@@ -379,7 +373,11 @@ export default function Home() {
                 data-rank-id={b.id}
                 onClick={() => selectBoard(b.id, currentGroupKey)}
               >
-                {b.name}
+                {b.id === 'audio_hot'
+                  ? '听书'
+                  : currentGroupKey === 'home'
+                    ? homeGroupTabLabel(b)
+                    : b.name}
               </button>
             ))}
           </nav>

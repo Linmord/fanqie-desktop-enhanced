@@ -739,6 +739,8 @@ export interface RankBoardGroup {
 export function rankBoardGroupKey(meta: Pick<RankBoardMeta, 'id' | 'group'>): RankBoardGroupKey {
   const id = String(meta.id || '').trim().toLowerCase();
   const group = String(meta.group || '').trim().toLowerCase();
+  // 听书榜并进「小说」组，作为小说组二级 tab 的最后一项
+  if (id === 'audio_hot') return 'novel';
   if (group === 'v75') {
     if (id.startsWith('novel_')) return 'novel';
     if (id.startsWith('publish')) return 'publish';
@@ -764,9 +766,29 @@ const RANK_GROUP_LABELS: Record<RankBoardGroupKey, string> = {
   other: '其他',
 };
 
-const RANK_GROUP_ORDER: RankBoardGroupKey[] = ['classic', 'novel', 'publish', 'drama', 'manju', 'audio', 'short', 'home', 'other'];
+const RANK_GROUP_ORDER: RankBoardGroupKey[] = ['home', 'classic', 'novel', 'publish', 'drama', 'manju', 'audio', 'short', 'other'];
 
-/** 把 rankBoards 按旧榜/小说/出版/短剧/漫剧/听书/短篇/书城首页分组（空组不返回） */
+const HOME_GROUP_TAB_LABELS: Record<string, string> = {
+  home_finish: '完本',
+  home_peak: '巅峰',
+  home_new: '新书',
+  home_manju: '漫剧',
+  home_drama: '短剧',
+};
+
+/** 书城首页组二级 tab 名称：去掉「首页」前缀和末尾「榜」字，其它组保持原名 */
+export function homeGroupTabLabel(board: Pick<RankBoardMeta, 'id' | 'name'>): string {
+  const id = String(board.id || '').trim().toLowerCase();
+  if (HOME_GROUP_TAB_LABELS[id]) return HOME_GROUP_TAB_LABELS[id];
+  const name = String(board.name || '').trim();
+  if (name.startsWith('首页')) {
+    const stripped = name.replace(/^首页/, '').replace(/榜$/, '').trim();
+    if (stripped) return stripped;
+  }
+  return name;
+}
+
+/** 把 rankBoards 按书城首页/经典/小说/出版/短剧/漫剧/听书/短篇分组（空组不返回；小说组里听书榜排最后） */
 export function groupRankBoards(boards: readonly RankBoardMeta[]): RankBoardGroup[] {
   const buckets = new Map<RankBoardGroupKey, RankBoardMeta[]>();
   for (const meta of Array.isArray(boards) ? boards : []) {
@@ -776,11 +798,17 @@ export function groupRankBoards(boards: readonly RankBoardMeta[]): RankBoardGrou
     list.push(meta);
     buckets.set(key, list);
   }
-  return RANK_GROUP_ORDER.filter((key) => (buckets.get(key)?.length || 0) > 0).map((key) => ({
-    key,
-    label: RANK_GROUP_LABELS[key],
-    boards: buckets.get(key) || [],
-  }));
+  return RANK_GROUP_ORDER.filter((key) => (buckets.get(key)?.length || 0) > 0).map((key) => {
+    const list = buckets.get(key) || [];
+    if (key === 'novel') {
+      return {
+        key,
+        label: RANK_GROUP_LABELS[key],
+        boards: [...list.filter((b) => b.id !== 'audio_hot'), ...list.filter((b) => b.id === 'audio_hot')],
+      };
+    }
+    return { key, label: RANK_GROUP_LABELS[key], boards: list };
+  });
 }
 
 /** 归一化 rankBoard 返回的条目（保留 Book 兼容字段，补 author 字段） */

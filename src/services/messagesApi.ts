@@ -265,6 +265,9 @@ export interface PostItem extends FeedItem {
 export interface PlazaCell {
   name: string;
   showType: string;
+  /** 上游 cell 标识，广场翻页（plazaMore）必须带回才能继续取下一页 */
+  cellId?: string;
+  cellSubId?: string;
   items: FeedItem[];
 }
 
@@ -327,6 +330,8 @@ export interface PlazaFeedState {
   sessionId: string;
   nextOffset: number;
   hasMore: boolean;
+  cellId?: string;
+  cellSubId?: string;
   items: FeedItem[];
 }
 
@@ -1162,9 +1167,13 @@ export function normalizePlazaFeed(raw: unknown): PlazaFeedResult {
       const items = toRawList(cell.items)
         .map(normalizeFeedItem)
         .filter((item): item is FeedItem => !!item);
+      const cellId = toText(cell.cellId ?? cell.cell_id);
+      const cellSubId = toText(cell.cellSubId ?? cell.cell_sub_id);
       return {
         name: toText(cell.name),
         showType: toText(cell.showType),
+        ...(cellId ? { cellId } : {}),
+        ...(cellSubId ? { cellSubId } : {}),
         items,
       };
     })
@@ -1474,14 +1483,21 @@ export function flattenPlazaItems(cells: PlazaCell[]): FeedItem[] {
   return items;
 }
 
+function pickPlazaPagingCell(cells: PlazaCell[]): PlazaCell | undefined {
+  return cells.find((c) => !!c.cellId && c.items.length > 0) || cells.find((c) => !!c.cellId);
+}
+
 export function plazaStateFromFeed(feed: PlazaFeedResult): PlazaFeedState {
   const rawItems = flattenPlazaItems(feed.cells);
   const items = filterPlazaItems(rawItems);
+  const paging = pickPlazaPagingCell(feed.cells);
   return {
     sessionId: feed.sessionId,
     nextOffset: feed.nextOffset,
     // 整页都被过滤掉但服务端还有下一页时保留 hasMore，交给页面自动续拉
     hasMore: feed.hasMore && rawItems.length > 0,
+    ...(paging?.cellId ? { cellId: paging.cellId } : {}),
+    ...(paging?.cellSubId ? { cellSubId: paging.cellSubId } : {}),
     items,
   };
 }
@@ -1497,11 +1513,16 @@ export function appendPlazaPage(previous: PlazaFeedState, next: PlazaFeedResult)
     return true;
   });
   const filteredOut = rawIncoming.length > 0 && incoming.length === 0;
+  const paging = pickPlazaPagingCell(next.cells);
+  const cellId = previous.cellId || paging?.cellId;
+  const cellSubId = previous.cellSubId || paging?.cellSubId;
   return {
     sessionId: next.sessionId || previous.sessionId,
     nextOffset: next.nextOffset > 0 ? next.nextOffset : previous.nextOffset,
     // 整页被过滤时可继续；纯重复页/空页则停止，避免死循环
     hasMore: next.hasMore && rawIncoming.length > 0 && (appended.length > 0 || filteredOut),
+    ...(cellId ? { cellId } : {}),
+    ...(cellSubId ? { cellSubId } : {}),
     items: [...previous.items, ...appended],
   };
 }

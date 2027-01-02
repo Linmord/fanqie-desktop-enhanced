@@ -29,11 +29,13 @@ import {
   normalizeReviewSummary,
   reviewSortTabs,
 } from '../src/utils/reviewFormat.ts';
+import { isHomeRankTabBoard } from '../src/utils/audioZone.ts';
 import {
   audioFeedItemHref,
   buildAudioFeedParams,
   filterProfileContentBySubTab,
   groupRankBoards,
+  homeGroupTabLabel,
   mergeAudioFeedPage,
   mergeAuthorBooksPage,
   mergeHomeAudioBooks,
@@ -500,7 +502,7 @@ test('听书 feed：首屏 offset=0，翻页必须带上一页 cellId/planId/ses
 
 /* ------------------------------ 榜单 v75 ------------------------------ */
 
-test('榜单：分组（经典/小说/出版/短剧/漫剧/听书/短篇/书城首页）与条目类型', () => {
+test('榜单：分组（书城首页置顶/经典/小说/出版/短剧/漫剧/听书/短篇）与条目类型', () => {
   const boards = [
     { id: 'recommend', name: '推荐榜', desc: '' },
     { id: 'audio_hot', name: '听书榜', desc: '' },
@@ -513,9 +515,15 @@ test('榜单：分组（经典/小说/出版/短剧/漫剧/听书/短篇/书城�
     { id: 'home_new', name: '书城新书', desc: '', group: 'v75' },
   ];
   assert.equal(rankBoardGroupKey(boards[0]), 'classic');
+  assert.equal(rankBoardGroupKey(boards[1]), 'novel');
   assert.equal(rankBoardGroupKey(boards[2]), 'novel');
   const groups = groupRankBoards(boards);
-  assert.deepEqual(groups.map((g) => g.key), ['classic', 'novel', 'publish', 'drama', 'manju', 'audio', 'short', 'home']);
+  assert.deepEqual(groups.map((g) => g.key), ['home', 'classic', 'novel', 'publish', 'drama', 'manju', 'audio', 'short']);
+  assert.deepEqual(
+    groups.find((g) => g.key === 'novel').boards.map((b) => b.id),
+    ['novel_finish', 'audio_hot'],
+    '听书榜排在小说组最后',
+  );
 
   const author = normalizeRankItem({ type: 'author', id: '111436241080', title: '三九音域', bookTitle: '我不是戏神', tags: ['大神'], isAuthor: true });
   assert.equal(author.type, 'author');
@@ -536,6 +544,41 @@ test('榜单：分组（经典/小说/出版/短剧/漫剧/听书/短篇/书城�
   assert.equal(rankItemKind(book), 'book');
   assert.equal(rankItemHref(book), '/book/b1');
   assert.equal(rankItemTitle(book), '书一');
+});
+
+test('榜单：首页筛选后听书榜在小说组末尾、无独立听书组、书城首页置顶；首页 tab 去「首页」前缀和「榜」字', () => {
+  const metas = [
+    { id: 'recommend', name: '推荐榜', desc: '', group: 'main' },
+    { id: 'audio_hot', name: '听书榜', desc: '', group: 'main' },
+    { id: 'audio', name: '听书推荐', desc: '', group: 'main' },
+    { id: 'audio_full_rank', name: '听书完整榜', desc: '', group: 'v75' },
+    { id: 'novel_recommend', name: '小说推荐榜', desc: '', group: 'v75' },
+    { id: 'home_finish', name: '首页完本榜', desc: '', group: 'v75' },
+    { id: 'home_peak', name: '首页巅峰榜', desc: '', group: 'v75' },
+    { id: 'home_new', name: '首页新书榜', desc: '', group: 'v75' },
+    { id: 'home_manju', name: '首页漫剧榜', desc: '', group: 'v75' },
+    { id: 'home_drama', name: '首页短剧榜', desc: '', group: 'v75' },
+  ];
+  const tabs = metas.filter((b) => isHomeRankTabBoard(b.id));
+  const groups = groupRankBoards(tabs);
+  assert.deepEqual(groups.map((g) => g.key), ['home', 'classic', 'novel']);
+  assert.deepEqual(groups.find((g) => g.key === 'home').boards.map((b) => b.id), [
+    'home_finish',
+    'home_peak',
+    'home_new',
+    'home_manju',
+    'home_drama',
+  ]);
+  assert.deepEqual(groups.find((g) => g.key === 'novel').boards.map((b) => b.id), [
+    'novel_recommend',
+    'audio_hot',
+  ]);
+  assert.deepEqual(
+    groups.find((g) => g.key === 'home').boards.map((b) => homeGroupTabLabel(b)),
+    ['完本', '巅峰', '新书', '漫剧', '短剧'],
+  );
+  assert.equal(homeGroupTabLabel({ id: 'novel_finish', name: '小说完本榜' }), '小说完本榜', '只改书城首页组名称');
+  assert.equal(homeGroupTabLabel({ id: 'home_peak', name: '书城高峰' }), '巅峰', '按 id 映射兜底');
 });
 
 /* ------------------------------ 页面/服务接线 ------------------------------ */

@@ -1209,6 +1209,57 @@
   margin-top: 4px;
 }
 
+/* 嵌入榜单集合的紧凑广场：接近榜单封面的小卡网格，大屏多列多行 */
+.home-plaza-feed.compact {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  column-gap: 16px;
+  row-gap: 20px;
+}
+
+.home-plaza-feed.compact .cm-card .pl-post-media,
+.home-plaza-feed.compact .cm-card .cm-group-hero,
+.home-plaza-feed.compact .cm-card .cm-forum-media {
+  border-radius: 10px;
+}
+
+.home-plaza-feed.compact .cm-card .pl-card-body,
+.home-plaza-feed.compact .cm-card.cm-card-text .pl-card-body {
+  gap: 5px;
+  padding: 8px 1px 0;
+}
+
+.home-plaza-feed.compact .cm-card .pl-post-title,
+.home-plaza-feed.compact .cm-card .cm-post-title,
+.home-plaza-feed.compact .cm-card .cm-text-card-title {
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-line-clamp: 2;
+  min-height: calc(13px * 1.4 * 2);
+}
+
+.home-plaza-feed.compact .cm-card .pl-text-cover {
+  padding: 10px;
+}
+
+.home-plaza-feed.compact .cm-card .pl-text-cover-inner {
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-line-clamp: 5;
+}
+
+.home-plaza-feed.compact .cm-card .pl-post-meta {
+  min-height: 16px;
+  font-size: 11px;
+}
+
+@media (max-width: 720px) {
+  .home-plaza-feed.compact {
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    column-gap: 12px;
+    row-gap: 16px;
+  }
+}
+
 .home-plaza-skeleton .home-plaza-skeleton-media {
   background: var(--bg-card);
   margin-bottom: 0;

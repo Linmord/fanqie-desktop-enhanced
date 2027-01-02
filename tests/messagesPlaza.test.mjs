@@ -675,6 +675,36 @@ test('plazaStateFromFeed / appendPlazaPage：hasMore 且 items 非空才可继�
   assert.equal(canLoadMorePlaza(null), false);
 });
 
+test('广场翻页：保留 cellId/cellSubId 供 plazaMore 续拉下一页', () => {
+  const post = (id) => ({ type: 'post', id, title: '', text: '', authorName: '', authorAvatar: '', cover: '', replyCount: 0, diggCount: 0, createTime: 0, images: [], books: [], schema: '', forumId: '' });
+  const feed = normalizePlazaFeed({
+    sessionId: 's1',
+    nextOffset: 12,
+    hasMore: true,
+    cells: [
+      { name: '猜你喜欢', showType: '339', cellId: 'c1', cellSubId: '0', items: [post('p1')] },
+      { name: 'banner', showType: '100', cellId: 'c-banner', items: [] },
+    ],
+  });
+  assert.equal(feed.cells[0].cellId, 'c1');
+  assert.equal(feed.cells[0].cellSubId, '0');
+  const state = plazaStateFromFeed(feed);
+  assert.equal(state.cellId, 'c1');
+  assert.equal(state.cellSubId, '0');
+  const next = appendPlazaPage(state, {
+    sessionId: '',
+    nextOffset: 24,
+    hasMore: true,
+    cells: [{ name: '猜你喜欢', showType: '339', cellId: 'c1', cellSubId: '0', items: [post('p2')] }],
+  });
+  assert.equal(next.cellId, 'c1');
+  assert.equal(next.cellSubId, '0');
+  assert.deepEqual(
+    plazaMoreParams({ sessionId: state.sessionId, nextOffset: state.nextOffset, cellId: state.cellId, cellSubId: state.cellSubId }),
+    { sessionId: 's1', nextOffset: 12, cellId: 'c1', cellSubId: '0' },
+  );
+});
+
 test('filterPlazaItems：丢弃 banner、空书单/空占位话题，保留帖子与有书书单', () => {
   const base = {
     title: '', text: '', authorName: '', authorAvatar: '', cover: '',
